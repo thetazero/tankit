@@ -155,66 +155,120 @@ fn flame_size(f: f32) -> f32 {
     (0.3 + f * 2.6) * (1.0 - f * f * f).max(0.0).sqrt()
 }
 
-/// A puff is drawn as a billow of flame `FLAME_PUFF` `flame_size` across
-/// (see `glow_particles`), whose lumps thin out at about 0.88 of that, so
-/// the fire it shows reaches about this far.
+/// How far a puff burns, per unit of `flame_size`: the heart of the fire it
+/// shows (see `crystal_flame`), its glow and licking edges reaching further.
 const FLAME_BODY: f32 = 0.7;
-const FLAME_PUFF: f32 = FLAME_BODY / 0.88;
+/// A puff's billows are drawn this many `flame_size` across, their lumps
+/// thinning out at about 0.88 of that.
+const FLAME_PUFF: f32 = 1.15;
 
 /// How far from its centre a flame puff burns: the fire it shows.
 fn flame_reach(s: &Shell) -> f32 {
     FLAME_BODY * flame_size(s.age / s.spec.life)
 }
 
-/// Crystal fire hottest at the nozzle: white-blue.
-const FLAME_HOT: Vec3 = Vec3::new(0.62, 0.86, 1.0);
-/// Crystal fire dying out: deep violet.
-const FLAME_DYING: Vec3 = Vec3::new(0.26, 0.16, 0.85);
+/// Holy fire at its heart: white with a touch of gold.
+const FLAME_CORE: Vec3 = Vec3::new(1.0, 0.93, 0.78);
+/// Its body: a deep, clear azure (pale blues add up to white).
+const FLAME_AZURE: Vec3 = Vec3::new(0.04, 0.28, 1.0);
+/// Its edges as it goes out: violet.
+const FLAME_DYING: Vec3 = Vec3::new(0.18, 0.1, 1.0);
+/// The deep blue the light hangs in.
+const FLAME_VEIL: Vec3 = Vec3::new(0.03, 0.07, 0.35);
+/// Gilt embers rising off it, the colour of the Resonant's bells.
+const FLAME_EMBER: Vec3 = Vec3::new(1.0, 0.72, 0.28);
 
-/// The colour of a Hymn puff `f` of the way through its life: white-blue
-/// off the nozzle, crystal blue through its body, violet as it goes out.
+/// The colour of a Hymn puff's body `f` of the way through its life:
+/// crystal blue off the nozzle, deepening to azure, violet as it goes out.
 fn flame_color(f: f32) -> Vec3 {
-    if f < 0.35 {
-        FLAME_HOT.lerp(CRYSTAL, f / 0.35)
+    if f < 0.3 {
+        CRYSTAL_HOT.lerp(FLAME_AZURE, f / 0.3)
     } else {
-        CRYSTAL.lerp(FLAME_DYING, ((f - 0.35) / 0.65).min(1.0))
+        FLAME_AZURE.lerp(FLAME_DYING, ((f - 0.3) / 0.7).min(1.0))
     }
 }
 
 /// One puff of a Hymn's stream, drawn at `p` flying along `d`, faded in by
-/// `born`. Soft, self-lit billows that overlap into one licking tongue of
-/// fire, not a row of balls: each churns as it swells and fades as it
-/// cools. They stay round: the stream bends as the turret swings, but each
-/// puff flies straight, so one drawn out along its flight would cut across
-/// the tongue.
+/// `born`: holy fire, a white-gold heart in azure flame inside a soft halo
+/// of crystal light, gilt embers rising off it and shards glinting in it.
+/// Self-lit billows overlap into one licking tongue, not a row of balls.
+/// They stay round: the stream bends as the turret swings, but each puff
+/// flies straight, so one drawn out along its flight would cut across the
+/// tongue.
 fn crystal_flame(s: &Shell, p: Vec3, d: Vec3, born: f32, out: &mut Vec<Particle>) {
     let f = (s.age / s.spec.life).min(1.0);
-    let size = flame_size(f) * FLAME_PUFF;
-    let heat = (1.0 - f).powf(1.4);
+    // Never so small off the nozzle that the puffs part into beads.
+    let size = (flame_size(f) * FLAME_PUFF).max(0.42);
+    let heat = (1.0 - f).powf(1.5);
     // Its lumps roll over as it flies, so the tongue writhes.
     let churn = s.seed + s.age * 0.35;
     let flicker = 0.85 + 0.15 * (s.age * 31.0 + s.seed * 17.0).sin();
+    // A veil of deep blue behind the light: blue light alone, added onto
+    // pale sand or sky, washes out to lilac and white.
+    out.push(Particle::smoke(
+        p,
+        size * 0.95,
+        FLAME_VEIL,
+        (1.0 - f).powf(1.3) * born,
+        churn + 0.61,
+    ));
+    // The halo: crystal light around the whole tongue.
+    out.push(Particle::glow(
+        p,
+        size * 1.5 + 0.3,
+        CRYSTAL,
+        0.22 * heat * born,
+        Vec3::ZERO,
+    ));
+    // The flame.
     out.push(Particle::fire(
         p,
         size,
         flame_color(f),
-        1.7 * heat * flicker * born,
+        1.1 * heat * flicker * born,
         Vec3::ZERO,
         churn,
     ));
-    // The white-hot jet at its heart, close to the nozzle.
-    if f < 0.4 {
-        let hot = 1.0 - f / 0.4;
-        out.push(Particle::glow(
-            p,
-            (size * 0.45).max(0.22),
-            CRYSTAL_HOT,
-            1.1 * hot * born,
+    // A second lick of flame off to one side of it, so the tongue's edge
+    // tears and curls instead of running smooth.
+    let a = s.seed * 53.0 + s.age * 4.0;
+    let lick = Quat::from_axis_angle(d, a) * d.any_orthonormal_vector();
+    out.push(Particle::fire(
+        p + lick * size * 0.45 + Vec3::Y * size * 0.15,
+        size * 0.6,
+        flame_color((f + 0.12).min(1.0)),
+        0.9 * heat * flicker * born,
+        Vec3::ZERO,
+        churn + 0.23,
+    ));
+    // Its white-gold heart, burning on well into the swell.
+    if f < 0.5 {
+        let hot = 1.0 - f / 0.5;
+        out.push(Particle::fire(
+            p + Vec3::Y * size * 0.08,
+            (size * 0.65).max(0.25),
+            FLAME_CORE,
+            1.3 * hot * flicker * born,
             Vec3::ZERO,
+            churn + 0.37,
+        ));
+    }
+    let pick = (s.seed * 7.31).fract();
+    // A gilt ember from one puff in two, lifting off and winking out.
+    if pick >= 0.4 && f > 0.25 {
+        let t = (f - 0.25) / 0.75;
+        let a = s.seed * 29.0;
+        let side = Vec3::new(a.cos(), 0.0, a.sin());
+        let at = p + side * size * 0.5 + Vec3::Y * (size * 0.4 + t * 1.8);
+        out.push(Particle::glow(
+            at,
+            0.11,
+            FLAME_EMBER,
+            5.0 * (1.0 - t) * born,
+            Vec3::Y * 1.5,
         ));
     }
     // A shard's glint in one puff in three, tumbling out of the fire.
-    let pick = (s.seed * 7.31).fract();
     if pick < 0.34 && f > 0.1 && f < 0.8 {
         let a = s.seed * 40.0 + s.age * 5.0;
         let side = d.any_orthonormal_vector();
@@ -222,9 +276,9 @@ fn crystal_flame(s: &Shell, p: Vec3, d: Vec3, born: f32, out: &mut Vec<Particle>
         let twinkle = (s.age * 23.0 + s.seed * 50.0).sin().max(0.0);
         out.push(Particle::glow(
             p + out_dir * size * 0.6 + Vec3::Y * size * 0.2,
-            0.06,
+            0.07,
             CRYSTAL_HOT,
-            3.5 * twinkle * (1.0 - f),
+            4.5 * twinkle * (1.0 - f),
             (out_dir + d).normalize_or_zero() * 2.0,
         ));
     }
