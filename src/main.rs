@@ -105,6 +105,7 @@ tankit [OPTIONS]
   --preview <part>        (with --garage) highlight this part instead, --hull/--turret equipped
   --own <part>            (with --shot) the pilot has bought this hull or turret (repeatable)
   --screen <menu|missions|settings|controls|rebind|pause|results>  (with --shot) render that screen
+  --screen pause-settings (with --shot) the pause box with its settings open
   --screen pause --garage (with --shot) the garage opened from the pause box, the match frozen under it
   --debug                 (with --shot) debug mode on: FPS counter
   --screen dead           (with --shot) the player is destroyed 3.5 s before the shot: the death
@@ -411,6 +412,8 @@ enum Screen {
     /// The key bindings, waiting for the key to put on FIRE's second slot.
     Rebind,
     Pause,
+    /// The pause box with its settings open.
+    PauseSettings,
     Results,
     /// The death screen: destroyed, counting down to the respawn.
     Dead,
@@ -440,6 +443,7 @@ fn main() -> Result<()> {
     let args = parse_args()?;
     if let Some((warmup, seconds, w, h)) = args.bench {
         let mut game = combat::Match::new(args.map(), args.spawn, args.bots, args.seed);
+        game.start();
         game.set_contract(args.contract);
         game.set_player_hull(args.loadout.0);
         game.world.tanks[0].turret_kind = args.loadout.1;
@@ -764,6 +768,7 @@ fn parse_args() -> Result<Args> {
                     Some("controls") => Screen::Controls,
                     Some("rebind") => Screen::Rebind,
                     Some("pause") => Screen::Pause,
+                    Some("pause-settings") => Screen::PauseSettings,
                     Some("results") => Screen::Results,
                     Some("dead") => Screen::Dead,
                     Some("spent") => Screen::Spent,
@@ -895,6 +900,7 @@ fn parse_args() -> Result<Args> {
 fn record_wav(args: &Args, out: &str, seconds: f32) -> Result<()> {
     const RATE: u32 = 48_000;
     let mut game = combat::Match::new(args.map(), args.spawn, args.bots, args.seed);
+    game.start();
     game.set_contract(args.contract);
     game.set_player_hull(args.loadout.0);
     game.world.tanks[0].turret_kind = args.loadout.1;
@@ -974,12 +980,16 @@ fn screenshot(args: &Args, shot: &ShotArgs) -> Result<()> {
                 .map(|c| c.id)
         });
         g.enlist(side);
+        g.claim_own(profile.rank().level);
+        game.set_own_hulls(g.own_left());
         profile.ship = g.crew;
         game.crew = profile.company_name();
     }
     if let Some(h) = &args.hulls {
         game.set_allocation(h);
     }
+    // All set up: the round starts, its tanks fielded.
+    game.start();
     if args.screen == Some(Screen::Results) {
         // A still shows the results settled; a clip starts as they begin to count.
         let lead = if shot.frames > 1 { 0.3 } else { 4.0 };
@@ -1057,6 +1067,7 @@ fn screenshot(args: &Args, shot: &ShotArgs) -> Result<()> {
         if let Some(h) = game.company_hulls.get_mut(me) {
             *h = 0;
         }
+        game.own_hulls = 0;
         game.destroy_player();
         let camera = advance(&mut game, &mut cam, &mut garage, lead);
         if args.screen == Some(Screen::SpentOver) {
@@ -1131,9 +1142,16 @@ fn screenshot(args: &Args, shot: &ShotArgs) -> Result<()> {
                 )
                 .verts;
             // Paused, the box is under the garage (opened from it, with --garage), as in the game.
-            let ui = if args.screen == Some(Screen::Pause) {
+            let ui = if matches!(args.screen, Some(Screen::Pause | Screen::PauseSettings)) {
                 let mut ui = menu::dim(ui);
-                ui.extend(menu::Pause::new().draw(&profile, game.renown, w, h).verts);
+                let mut pause = menu::Pause::new();
+                if args.screen == Some(Screen::PauseSettings) {
+                    // Down to SETTINGS, and open it.
+                    for nav in [menu::Nav::Down, menu::Nav::Down, menu::Nav::Select] {
+                        pause.input(nav);
+                    }
+                }
+                ui.extend(pause.draw(&profile, game.renown, w, h).verts);
                 ui
             } else {
                 ui

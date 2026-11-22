@@ -31,7 +31,7 @@
 //!    site. A side alone in a system repairs its downed generators, one step a
 //!    tick, several ticks to bring one back up.
 //!    Mercenary companies' hulls in a fight take their share of their side's
-//!    losses there; contracts done (world taken, loss cap hit, time up) end.
+//!    losses there; contracts done (world taken, hulls spent, time up) end.
 //! 3. *Supply.* A people's systems that hang together (within FTL range of
 //!    each other) fewer than a few dozen are a **pocket**: once an enemy
 //!    borders it, it builds slower, can't repair its generators, and every
@@ -47,7 +47,7 @@
 //!    where it sees a high chance of capture: to defend anywhere, but to
 //!    attack only within its offensive, or a pocket. Several systems can send
 //!    to one. FTL costs crystals per hull by distance. Landing on a planet
-//!    under an enemy's shield is limited in rate and costs crystals per hull;
+//!    under an enemy's shield costs crystals per hull;
 //!    once all of a planet's generators are down, landing is free. An attack
 //!    the realm is set on but can't make alone, or a world of its own it
 //!    can't hold alone, can hire a **mercenary company** to make up the
@@ -112,9 +112,6 @@ pub struct Rules {
     pub ftl_cost: f32,
     /// Crystals per hull to land through an enemy's shield.
     pub breach_cost: f32,
-    /// Hulls a tick that can land through one planet's shield (split between its
-    /// generators: two generators halve it).
-    pub breach_rate: f32,
     /// Fraction of each side's hulls the others destroy a tick, per unit of their fire.
     pub kill: f32,
     /// Fire bonus for a side fighting on ground it holds (all its sites in the system).
@@ -193,9 +190,7 @@ pub struct Rules {
     /// A contract's bonus: this many times the hulls it commits, at what
     /// they cost it, with its margin.
     pub merc_bonus: f32,
-    /// A company pulls out once it's lost this fraction of the hulls it committed,
-    pub merc_loss: f32,
-    /// ... or after this many ticks.
+    /// A contract runs out after this many ticks.
     pub merc_term: u32,
     /// How far a company goes for work, light years.
     pub merc_range: f32,
@@ -220,7 +215,6 @@ impl Default for Rules {
             wear: 0.03,
             ftl_cost: 2.25,
             breach_cost: 1.0,
-            breach_rate: 12.0,
             kill: 0.35,
             home_ground: 0.3,
             raid: 0.5,
@@ -254,7 +248,6 @@ impl Default for Rules {
             merc_haggle: 0.01,
             merc_raise: 0.1,
             merc_bonus: 0.5,
-            merc_loss: 0.5,
             merc_term: 30,
             merc_range: 1200.0,
             merc_idle: 30,
@@ -348,6 +341,8 @@ pub struct Galaxy {
     /// Your company (a `Company::id`), once you're with one (#350): you stay
     /// with it, and go with it if it joins another.
     pub crew: Option<u32>,
+    /// Your own hulls on your company's contract (#385; see `claim_own`).
+    pub own: Option<theater::Own>,
     /// What just happened to your company, for the missions screen (not saved).
     pub crew_news: Option<theater::CrewNews>,
     /// Your company just split or joined another: which ship you go with,
@@ -363,9 +358,6 @@ pub struct Galaxy {
     survived: Vec<[f32; SIDES]>,
     /// Scratch for sending: hulls each side can still send from each system this tick.
     spare: Vec<[f32; SIDES]>,
-    /// Scratch for sending: hulls each side has landed in each system this
-    /// tick (under enemy shields, they share the landing rate).
-    landed: Vec<[f32; SIDES]>,
     /// Each realm's territory: `members[spans[r]]` (see `Galaxy::territory`).
     members: Vec<u32>,
     spans: Vec<(u32, u32)>,
@@ -492,7 +484,6 @@ impl Galaxy {
         let mut g = Galaxy {
             seed,
             spare: vec![[0.0; SIDES]; systems.len()],
-            landed: vec![[0.0; SIDES]; systems.len()],
             survived: vec![[1.0; SIDES]; systems.len()],
             systems,
             sites,
@@ -512,6 +503,7 @@ impl Galaxy {
             debts: Vec::new(),
             next_company: 0,
             crew: None,
+            own: None,
             crew_news: None,
             crew_choice: None,
             destroyed: 0.0,
@@ -1012,10 +1004,10 @@ impl Galaxy {
         }
     }
 
-    /// How side `f` can land in system `s`: (hulls a tick, crystals a hull).
-    /// Free on any planet with no enemy generator up; else through the
-    /// least-shielded planet, slowly and for crystals.
-    fn landing(&self, s: usize, f: usize) -> (f32, f32) {
+    /// Crystals a hull for side `f` to land in system `s`: free on any planet
+    /// with no enemy generator up; else through the least-shielded planet,
+    /// at a price.
+    fn landing_cost(&self, s: usize, f: usize) -> f32 {
         let up = self.shields_up(s, f);
         let least = up[..self.systems[s].planets as usize]
             .iter()
@@ -1023,12 +1015,9 @@ impl Galaxy {
             .min()
             .unwrap_or(0);
         if least == 0 {
-            (f32::INFINITY, 0.0)
+            0.0
         } else {
-            (
-                self.rules.breach_rate / least as f32,
-                self.rules.breach_cost,
-            )
+            self.rules.breach_cost
         }
     }
 
@@ -1055,10 +1044,6 @@ impl Galaxy {
                 *x = (*x - k.field).max(0.0);
             }
         }
-        // Nobody has landed anywhere yet this tick; companies' hulls in
-        // orbit go first.
-        self.landed.iter_mut().for_each(|l| *l = [0.0; SIDES]);
-        self.land_from_orbit();
         // A different people moves first each tick, starting at a different
         // system, so nobody always gets first pick.
         let mut order = [0, 1, 2, 3];
@@ -1195,12 +1180,10 @@ impl Galaxy {
             }
             return;
         }
-        let (rate, breach) = self.landing(t, f);
-        // Under shields, the side's landings here this tick share the rate.
-        let rate = rate - self.landed[t][f];
+        let breach = self.landing_cost(t, f);
         // Go in hard: a decisive blow, not a top-up the defender can match
         // next tick. What's left of it rolls on to the next world.
-        let send = want.max(pool * self.rules.commit).min(pool).min(rate);
+        let send = want.max(pool * self.rules.commit).min(pool);
         if send < MIN_SEND {
             return;
         }
@@ -1242,7 +1225,6 @@ impl Galaxy {
             moved += m;
         }
         self.systems[t].hulls[f] += moved;
-        self.landed[t][f] += moved;
         self.systems[t].realms[f] = r;
     }
 }
@@ -1389,7 +1371,7 @@ pub fn run(seed: u64, ticks: u64, out: Option<&str>) -> anyhow::Result<()> {
     );
     let b = g.books;
     println!(
-        "mercs: {} contracts signed, {} won, {} pulled out at their loss cap, {} ran out; realms paid {:.0} up front and {:.0} in bonuses ({:.0} owed and never paid); worlds won worth {:.0} to their employers cost them {:.0}; companies split {} times and joined {}",
+        "mercs: {} contracts signed, {} won, {} spent their hulls, {} ran out; realms paid {:.0} up front and {:.0} in bonuses ({:.0} owed and never paid); worlds won worth {:.0} to their employers cost them {:.0}; companies split {} times and joined {}",
         b.signed,
         b.won,
         b.broken,

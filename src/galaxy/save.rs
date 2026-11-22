@@ -53,6 +53,9 @@ struct Saved {
     /// Your company's id (#350).
     #[serde(default)]
     crew: Option<u32>,
+    /// Your own hulls on its contract (#385).
+    #[serde(default)]
+    own: Option<super::theater::Own>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -77,11 +80,10 @@ struct SavedContract {
     signed: u64,
     upfront: f32,
     bonus: f32,
-    max_loss: f32,
+    #[serde(alias = "max_loss")]
+    committed: f32,
     field: f32,
     lost: f32,
-    #[serde(default)]
-    orbit: f32,
     #[serde(default)]
     defend: bool,
 }
@@ -148,10 +150,9 @@ impl Galaxy {
                             signed: k.signed,
                             upfront: k.upfront,
                             bonus: k.bonus,
-                            max_loss: k.max_loss,
+                            committed: k.committed,
                             field: k.field,
                             lost: k.lost,
-                            orbit: k.orbit,
                             defend: k.defend,
                         }),
                     })
@@ -165,6 +166,7 @@ impl Galaxy {
                 .collect(),
             destroyed: self.destroyed,
             crew: self.crew,
+            own: self.own,
         }
     }
 
@@ -254,10 +256,9 @@ impl Galaxy {
                         signed: k.signed,
                         upfront: k.upfront,
                         bonus: k.bonus,
-                        max_loss: k.max_loss,
+                        committed: k.committed,
                         field: k.field,
                         lost: k.lost,
-                        orbit: k.orbit,
                         defend: k.defend,
                     }),
                 })
@@ -279,6 +280,7 @@ impl Galaxy {
         }
         g.destroyed = s.destroyed;
         g.crew = s.crew;
+        g.own = s.own;
         (g.tick, g.splits, g.merges) = (s.tick, s.splits, s.merges);
         g.rng = Rng::from_state(s.rng);
         g.update_share();
@@ -435,8 +437,8 @@ mod tests {
             assert_eq!((a.at, a.crystals, a.hulls), (b.at, b.crystals, b.hulls));
             assert_eq!(a.contract.map(|k| k.target), b.contract.map(|k| k.target));
             assert_eq!(
-                a.contract.map(|k| (k.orbit, k.defend)),
-                b.contract.map(|k| (k.orbit, k.defend))
+                a.contract.map(|k| (k.field, k.defend)),
+                b.contract.map(|k| (k.field, k.defend))
             );
         }
         for _ in 0..10 {

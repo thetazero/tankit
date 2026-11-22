@@ -239,6 +239,7 @@ pub fn run(launch: Launch) -> anyhow::Result<()> {
     };
     if launch.showroom.is_none() {
         game.set_player_levels(profile.levels);
+        game.start();
     }
     let menu_orbit = garage::front_angle(&game.world.tanks[0]);
     let volume = profile.settings.volume();
@@ -367,6 +368,7 @@ pub fn menu_match(kit: garage::Loadout) -> Match {
 pub fn backdrop_match(kind: MapKind, side: usize, kit: garage::Loadout) -> Match {
     let mut m = new_match(0, kind, 0, side, 0, 0, Contract::Attrition, kit, None);
     m.time_left = f32::INFINITY;
+    m.start();
     let v = crate::vista::of(&m.world.map, kind, side);
     crate::vista::park(&mut m.world, v);
     // Already parked: no arrival (or its sound) each time the backdrop
@@ -483,6 +485,8 @@ impl App {
     fn load_built(&mut self, game: Match, world: StaticWorld) {
         self.game = game;
         self.game.set_player_levels(self.profile.levels);
+        // All set up (a battle's hulls drawn): the round starts.
+        self.game.start();
         self.banked = 0;
         self.paid = false;
         self.cam = ChaseCam::new();
@@ -506,7 +510,12 @@ impl App {
     /// company's battles (#362).
     fn draw_battle(&mut self, m: &mut Match) -> Option<Battle> {
         let o = self.sortie?;
-        battle::deploy_at(self.war.get(), m, o.system, o.site)
+        let rank = self.profile.rank().level;
+        let g = self.war.get();
+        g.claim_own(rank);
+        let b = battle::deploy_at(g, m, o.system, o.site)?;
+        m.set_own_hulls(g.own_left());
+        Some(b)
     }
 
     /// Deploy into a theater's site: its mission's map and contract, the
@@ -1022,6 +1031,13 @@ impl App {
         };
         let lit = hud.is_some() && hud != self.hud.hover;
         self.hud.hover = hud;
+        // Off the BACK button (onto anything else, or nothing): unlit.
+        if !matches!(hit, Some(UiHit::Menu(_))) {
+            self.menu.unhover();
+        }
+        if !matches!(hit, Some(UiHit::Pause(_))) {
+            self.pause.unhover();
+        }
         let Some(hit) = hit else {
             return;
         };
