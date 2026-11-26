@@ -450,6 +450,8 @@ pub struct Galaxy {
     pub crew_choice: Option<theater::CrewChoice>,
     /// Hulls destroyed in the galaxy's battles, all told.
     pub destroyed: f64,
+    /// Sites each ended offensive took (not saved).
+    pub pushes: Vec<u32>,
     /// Crystal captured with fallen systems, all told (not saved).
     pub captured: f64,
     /// Each system's hulls in and out, each side's (#445), since the last
@@ -481,6 +483,8 @@ pub struct Offensive {
     pub at: Vec3,
     /// The last tick it took a site.
     pub gained: u64,
+    /// Sites it's taken (not saved).
+    pub took: u32,
 }
 
 /// One tick's numbers, for charts and tests.
@@ -623,6 +627,7 @@ impl Galaxy {
             crew_choice: None,
             destroyed: 0.0,
             captured: 0.0,
+            pushes: Vec::new(),
             rng,
             members: Vec::new(),
             spans: Vec::new(),
@@ -774,8 +779,9 @@ impl Galaxy {
             if let Some(o) = realm.offensive {
                 if bank < self.rules.spent || self.tick > o.gained + self.rules.stall as u64 {
                     self.realms[r].offensive = None;
+                    self.pushes.push(o.took);
                 }
-            } else if bank >= self.rules.launch {
+            } else if bank >= realm.ambition {
                 self.realms[r].offensive = self.aim(r);
             }
         }
@@ -823,6 +829,7 @@ impl Galaxy {
         best.map(|(_, t)| Offensive {
             at: self.systems[t].pos,
             gained: self.tick,
+            took: 0,
         })
     }
 
@@ -1431,6 +1438,7 @@ impl Galaxy {
         {
             o.gained = self.tick;
             o.at = pos;
+            o.took += 1;
         }
     }
 
@@ -1560,9 +1568,11 @@ impl Galaxy {
             }
             // Bring up only what this tick's budget pays for, from everywhere alike.
             let realm = &mut self.realms[r];
-            let budget = (self.rules.tempo * realm.income)
-                .min(realm.crystals)
-                .max(0.0);
+            // The more it has saved up, the faster it spends it.
+            let budget =
+                (self.rules.tempo * (realm.bank() / self.rules.launch).max(1.0) * realm.income)
+                    .min(realm.crystals)
+                    .max(0.0);
             let afford = if cost > budget { budget / cost } else { 1.0 };
             for mv in &mut moves[first..] {
                 mv.3 *= afford;

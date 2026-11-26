@@ -43,6 +43,9 @@ pub struct Realm {
     pub income: f32,
     /// Its offensive, if it's on one.
     pub offensive: Option<Offensive>,
+    /// How many ticks of income it saves up before it launches one: each
+    /// realm its own way, kept by those that break away from it.
+    pub ambition: f32,
     /// The tick it was founded (broke away, or the war's start).
     pub founded: u64,
     /// Systems it holds (updated each tick); 0 for a realm that's gone.
@@ -68,6 +71,7 @@ impl Realm {
             crystals: 0.0,
             income: 0.0,
             offensive: None,
+            ambition: 60.0,
             founded: tick,
             systems: 0,
             tier: 0,
@@ -220,6 +224,7 @@ impl Galaxy {
         for (r, realm) in self.realms.iter_mut().enumerate() {
             realm.income = income[r];
             realm.crystals = income[r] * self.rng.range(0.0, self.rules.launch);
+            realm.ambition = 15.0 * 100f32.powf(self.rng.f32());
             // Start with as many pilots as it can afford.
             realm.pilots = realm.pilots_wanted(&self.rules);
         }
@@ -388,6 +393,7 @@ impl Galaxy {
             let new = self.found(f, seat);
             // It breaks away with the gear it has: its parent's tier.
             self.realms[new as usize].tier = self.realms[old as usize].tier;
+            self.realms[new as usize].ambition = self.realms[old as usize].ambition;
             // Its share of the vaults, by systems.
             let (vault, size) = vaults[old as usize];
             let take = vault * (members.len() as f32 / size.max(1) as f32).min(1.0);

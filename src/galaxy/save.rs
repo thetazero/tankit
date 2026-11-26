@@ -120,6 +120,9 @@ struct SavedRealm {
     founded: u64,
     /// Where its offensive is aimed, and the last tick it took a site.
     offensive: Option<([f32; 3], u64)>,
+    /// How long it saves up for one; older saves have none.
+    #[serde(default)]
+    ambition: Option<f32>,
     /// Its gear tier and research toward the next (#438).
     #[serde(default)]
     tier: u8,
@@ -167,6 +170,7 @@ impl Galaxy {
                     income: r.income,
                     founded: r.founded,
                     offensive: r.offensive.map(|o| (o.at.to_array(), o.gained)),
+                    ambition: Some(r.ambition),
                     tier: r.tier,
                     research: r.research,
                     pilots: Some(r.pilots),
@@ -280,7 +284,9 @@ impl Galaxy {
                 }),
                 crystals: r.crystals,
                 income: r.income,
+                ambition: r.ambition.unwrap_or(60.0),
                 offensive: r.offensive.map(|(at, gained)| Offensive {
+                    took: 0,
                     at: Vec3::from_array(at),
                     gained,
                 }),

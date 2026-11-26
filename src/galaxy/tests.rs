@@ -1230,6 +1230,12 @@ fn judge_wars() {
                 q(&mut fights),
                 g.share.map(|s| (s * 100.0).round()),
             );
+            let mut pushes: Vec<f32> = g.pushes.drain(..).map(|n| n as f32).collect();
+            println!(
+                "WARS   offensives ended {}, sites each took 50/90/99/max {:?}",
+                pushes.len(),
+                q(&mut pushes)
+            );
             (last, taken) = (g.destroyed, 0);
             fronts.clear();
             fights.clear();
