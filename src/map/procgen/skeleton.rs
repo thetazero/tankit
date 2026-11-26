@@ -295,6 +295,8 @@ pub enum LotKind {
     Boulders,
     /// Part of a works.
     Works(super::foundry::Part),
+    /// Part of a circuit board.
+    Board(super::board::Part),
 }
 
 /// A building plot: its footprint (`y0`, `y1` unused), the side facing the
@@ -711,9 +713,13 @@ impl Skeleton {
                 super::foundry::build_part(&mut map, f, part, self.ground(f.center), None);
                 continue;
             }
+            if let LotKind::Board(part) = lot.kind {
+                super::uthenn::part(&mut map, f, part);
+                continue;
+            }
             let start = map.oboxes.len();
             let (h, c) = match lot.kind {
-                LotKind::Works(_) => unreachable!("built above"),
+                LotKind::Works(_) | LotKind::Board(_) => unreachable!("built above"),
                 LotKind::Big => (16.0, Vec3::new(0.45, 0.45, 0.5)),
                 LotKind::Small => (6.0, Vec3::new(0.55, 0.55, 0.6)),
                 LotKind::Raised => (0.0, Vec3::new(0.35, 0.45, 0.6)),

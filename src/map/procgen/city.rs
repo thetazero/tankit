@@ -78,6 +78,8 @@ pub enum Form {
     Quarters,
     /// A strip along a winding plasma river (see `banks`).
     Banks,
+    /// A circuit board (see `board`).
+    Board,
 }
 
 /// How built up it is.
@@ -218,6 +220,9 @@ impl Density {
 /// Lays out a city for `sides` sides (2 to 4) on `plan`, a court in a
 /// corner each.
 pub fn skeleton(rng: &mut Rng, sides: usize, plan: &Plan) -> Skeleton {
+    if plan.form == Form::Board {
+        return super::board::skeleton(rng, sides);
+    }
     if plan.form == Form::Banks {
         return super::banks::skeleton(rng, sides, plan);
     }
@@ -266,7 +271,7 @@ pub fn skeleton(rng: &mut Rng, sides: usize, plan: &Plan) -> Skeleton {
     let j = |rng: &mut Rng| rng.range(-0.04, 0.04);
     let at: Vec<Vec2> = match plan.form {
         Form::Radial => vec![mid + Vec2::new(j(rng), j(rng)) * size],
-        Form::OldTown | Form::Banks => Vec::new(),
+        Form::OldTown | Form::Banks | Form::Board => Vec::new(),
         // Along the diagonal across from the courts', so each is as far
         // from both.
         Form::Twin => {
@@ -301,7 +306,7 @@ pub fn skeleton(rng: &mut Rng, sides: usize, plan: &Plan) -> Skeleton {
                 }
             }
         }
-        Form::Banks => {}
+        Form::Banks | Form::Board => {}
         Form::OldTown => {
             // Crooked streets out from the square.
             let n = rng.int(4, 5);

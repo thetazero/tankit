@@ -22,6 +22,7 @@
 //! `land`'s landforms, the rest in shared placeholders.
 
 mod banks;
+pub mod board;
 pub mod channel;
 pub mod check;
 pub mod city;
@@ -39,6 +40,7 @@ mod resonant;
 pub mod setting;
 pub mod shield;
 pub mod skeleton;
+mod uthenn;
 
 use glam::Vec2;
 
@@ -171,9 +173,8 @@ fn style(look: Look) -> &'static dyn Style {
     match look {
         Look::Imperium => &imperium::Imperium,
         Look::Resonant => &resonant::Resonant,
-        // Nobody else's city yet: any other look is dressed as theirs.
         Look::Ithessar => &ithessar::Ithessar,
-        Look::Uthenn => &imperium::Imperium,
+        Look::Uthenn => &uthenn::Uthenn,
     }
 }
 
@@ -200,6 +201,9 @@ pub fn skeleton(spec: &Spec) -> Skeleton {
         plan.river = true;
         plan.extent = city::Extent::Large;
         plan.form = city::Form::Banks;
+    }
+    if spec.look == Look::Uthenn {
+        plan.form = city::Form::Board;
     }
     let key = (spec.seed, spec.sides.len(), plan);
     KEPT.get(&key, || lay_out(spec, &plan))
@@ -574,6 +578,38 @@ mod tests {
 
     fn spec(seed: u64) -> Spec {
         crate::city_spec(seed, Look::Imperium)
+    }
+
+    /// A board's sides can reach the fight, and what's made to be driven
+    /// under or through can be.
+    #[test]
+    #[cfg_attr(
+        debug_assertions,
+        ignore = "slow unoptimized: run with cargo test --release"
+    )]
+    fn boards_are_playable() {
+        use super::board::Part;
+        for seed in 0..3 {
+            let spec = crate::city_spec(seed, Look::Uthenn);
+            let sk = skeleton(&spec);
+            let m = map(&spec);
+            if let Err(why) = check::playable(&m) {
+                panic!("seed {seed}: {why}");
+            }
+            let n = m.repair_spots.len();
+            assert!(n >= 4, "seed {seed}: {n} repair drops");
+            let nav = crate::ai::nav::NavGrid::build(&m);
+            let from = m.bases[0][0];
+            for l in sk.lots.iter().filter(|l| sk.out(l.at()) < -10.0) {
+                let open = matches!(l.kind, LotKind::Board(Part::Dip | Part::Coil));
+                assert!(
+                    !open || !nav.path(from, l.at()).is_empty(),
+                    "seed {seed}: no way into {:?} at {}",
+                    l.kind,
+                    l.at()
+                );
+            }
+        }
     }
 
     #[test]

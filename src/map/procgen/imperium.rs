@@ -165,6 +165,7 @@ impl Style for Imperium {
             }
             LotKind::Civic(_)
             | LotKind::Works(_)
+            | LotKind::Board(_)
             | LotKind::Spires
             | LotKind::Fins
             | LotKind::Boulders => Vec::new(),

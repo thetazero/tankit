@@ -156,6 +156,7 @@ impl Style for Resonant {
             }
             LotKind::Civic(_)
             | LotKind::Works(_)
+            | LotKind::Board(_)
             | LotKind::Spires
             | LotKind::Fins
             | LotKind::Boulders => {}
