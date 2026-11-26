@@ -39,6 +39,8 @@ mod resonant;
 pub mod setting;
 pub mod shield;
 pub mod skeleton;
+mod sponge;
+mod uthenn;
 
 use std::collections::HashMap;
 use std::sync::{LazyLock, Mutex};
@@ -173,9 +175,8 @@ fn style(look: Look) -> &'static dyn Style {
     match look {
         Look::Imperium => &imperium::Imperium,
         Look::Resonant => &resonant::Resonant,
-        // Nobody else's city yet: any other look is dressed as theirs.
         Look::Ithessar => &ithessar::Ithessar,
-        Look::Uthenn => &imperium::Imperium,
+        Look::Uthenn => &uthenn::Uthenn,
     }
 }
 
@@ -202,6 +203,9 @@ pub fn skeleton(spec: &Spec) -> Skeleton {
         plan.river = true;
         plan.extent = city::Extent::Large;
         plan.form = city::Form::Banks;
+    }
+    if spec.look == Look::Uthenn {
+        plan.form = city::Form::Sponge;
     }
     let key = (spec.seed, spec.sides.len(), plan);
     if let Some(sk) = CACHE.lock().unwrap().get(&key) {
@@ -796,13 +800,17 @@ mod tests {
     const SEEDS: [u64; 4] = [0, 1, 2, 3];
 
     /// Every seed in every style of city there is.
+    fn alien(l: Look) -> bool {
+        matches!(l, Look::Ithessar | Look::Uthenn)
+    }
+
     fn cities() -> impl Iterator<Item = (u64, Look)> {
-        [Look::Imperium, Look::Resonant, Look::Ithessar]
+        [Look::Imperium, Look::Resonant, Look::Ithessar, Look::Uthenn]
             .into_iter()
-            // (The Ithessar's are the biggest: not unoptimized.)
-            .filter(|&l| l != Look::Ithessar || !cfg!(debug_assertions))
+            // (The aliens' are the biggest: not unoptimized.)
+            .filter(|&l| !alien(l) || !cfg!(debug_assertions))
             .flat_map(|look| SEEDS.map(|s| (s, look)))
-            .filter(|&(s, l)| l != Look::Ithessar || s < 2)
+            .filter(|&(s, l)| !alien(l) || s < 2)
     }
 
     fn spec(seed: u64) -> Spec {
