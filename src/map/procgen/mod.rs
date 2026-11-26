@@ -648,6 +648,49 @@ mod tests {
         crate::city_spec(seed, Look::Imperium)
     }
 
+    /// A generated map's skeleton lies the way the map does: its ground's
+    /// the map's, bar what's heaped on it, and its Hold site's there. Mines
+    /// come any way round: one mirrored, one not, one turned odd, one even.
+    #[test]
+    fn the_skeleton_lies_as_the_map_does() {
+        let mut maps = vec![("city", Map::city(1)), ("desert", Map::desert(0))];
+        let mut ways = std::collections::HashSet::new();
+        for seed in 0..8 {
+            let l = mine::layout(&crate::mine_spec(seed));
+            if ways.insert((l.mirror, l.turns % 2)) {
+                maps.push(("mine", Map::mine(seed)));
+            }
+        }
+        assert!(ways.iter().any(|w| w.0) && ways.iter().any(|w| w.1 == 1));
+        for (name, m) in maps {
+            let sk = m.skeleton.as_ref().expect("a generated map's skeleton");
+            let t = m.terrain.as_ref().unwrap();
+            let (mut off, mut all) = (0, 0);
+            for iz in (0..t.nz).step_by(5) {
+                for ix in (0..t.nx).step_by(5) {
+                    let p = t.origin + Vec2::new(ix as f32, iz as f32) * t.cell;
+                    assert!(sk.to_map(sk.to_layout(p)).distance(p) < 1e-3);
+                    let up = t.at(ix, iz) - sk.ground_on_map(p);
+                    all += 1;
+                    off += (up.abs() > 0.05) as i32;
+                }
+            }
+            // (Rubble banked up round a city's buildings.)
+            let most = if name == "city" { 4 } else { 50 };
+            assert!(
+                off * most <= all,
+                "{name} mirrored {} turned {}: {off} of {all} points off the skeleton's ground",
+                sk.mirror,
+                sk.turns
+            );
+            assert!(
+                sk.to_map(sk.heart).distance(m.hold_site.unwrap()) < 1e-2,
+                "{name}"
+            );
+        }
+        assert!(Map::saltmarket().skeleton.is_none());
+    }
+
     #[test]
     fn every_seed_is_playable_dressed() {
         for (seed, look) in cities() {

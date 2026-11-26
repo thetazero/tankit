@@ -135,6 +135,7 @@ impl Map {
             sounds: Vec::new(),
             vistas: Vec::new(),
             planet: None,
+            skeleton: None,
             open_spots: Vec::new(),
             spawn_yaw: None,
             // Late and smoky: a low amber sun through the works' smoke,

@@ -552,6 +552,35 @@ impl DecoKind {
 pub const LOT_SPILL: f32 = 4.0;
 
 impl Skeleton {
+    /// Where a point of the layout is on the map built from it: the map's
+    /// mirrored, then turned (see `orient`).
+    pub fn to_map(&self, p: Vec2) -> Vec2 {
+        let s = self.size;
+        let p = if self.mirror {
+            Vec2::new(s - p.x, p.y)
+        } else {
+            p
+        };
+        (0..self.turns).fold(p, |p, _| Vec2::new(p.y, s - p.x))
+    }
+
+    /// Where a point of the map is on the layout: `to_map` the other way.
+    pub fn to_layout(&self, p: Vec2) -> Vec2 {
+        let s = self.size;
+        let p = (0..self.turns).fold(p, |p, _| Vec2::new(s - p.y, p.x));
+        if self.mirror {
+            Vec2::new(s - p.x, p.y)
+        } else {
+            p
+        }
+    }
+
+    /// The ground's height at a point of the map, before anything's heaped
+    /// on it.
+    pub fn ground_on_map(&self, p: Vec2) -> f32 {
+        self.ground(self.to_layout(p))
+    }
+
     pub fn center(&self) -> Vec2 {
         self.heart
     }
@@ -617,6 +646,7 @@ impl Skeleton {
         map.open_spots = Vec::new();
         map.spawn_yaw = None;
         map.hold_site = Some(self.heart);
+        map.skeleton = Some(std::sync::Arc::new(self.clone()));
         map.repair_spots = self.repair_spots.clone();
         map
     }

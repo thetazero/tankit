@@ -677,6 +677,9 @@ pub struct Map {
     /// The world the map is on, seen from orbit (the garage bay's planet):
     /// its seed and look. `None`: the bay's own.
     pub planet: Option<(u64, crate::planet::Look)>,
+    /// What it was laid out as, if it was generated (`None`: built by hand).
+    /// Its points are the layout's own: see `Skeleton::to_map`.
+    pub skeleton: Option<std::sync::Arc<procgen::skeleton::Skeleton>>,
 }
 
 /// A place on the map that sounds: what it is, and where.
@@ -1110,6 +1113,7 @@ impl Map {
             sounds: Vec::new(),
             vistas: Vec::new(),
             planet: None,
+            skeleton: None,
         }
     }
 

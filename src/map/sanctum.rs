@@ -268,6 +268,7 @@ impl Map {
             sounds: Vec::new(),
             vistas: Vec::new(),
             planet: None,
+            skeleton: None,
         };
         let mut terrain = Terrain::from_fn(Vec2::ZERO, 2.0, 151, 151, ground);
         terrain.color = SAND;

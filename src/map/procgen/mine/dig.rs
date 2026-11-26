@@ -80,6 +80,7 @@ impl DerefMut for Dig<'_> {
 /// A blank map for the layout: the arena, no bases yet.
 fn blank(l: &Skeleton, sides: &[Faction]) -> Map {
     let mut map = Map::empty(l.size);
+    map.skeleton = Some(std::sync::Arc::new(l.clone()));
     map.factions = sides.to_vec();
     map.bases = Map::no_bases(sides);
     map.open_spots = Vec::new();
