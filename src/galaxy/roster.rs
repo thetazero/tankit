@@ -497,60 +497,92 @@ impl Galaxy {
         crew.reserve = crew.reserve.min(realm - crew.realm);
     }
 
-    /// The hulls a crew has to fly.
-    pub(crate) fn flyable(&self, s: usize, f: usize, crew: &Crew) -> u32 {
-        let (fields, realm) = self.hulls_of(s, f);
-        let mercs: u32 = fields
-            .iter()
-            .filter(|x| crew.of(x.0) > 0)
-            .map(|x| x.1)
-            .sum();
-        mercs
-            + if crew.realm + crew.reserve > 0 {
-                realm
-            } else {
-                0
-            }
+    /// Side `f`'s tanks in a battle in system `s`, and its hulls left to come
+    /// back in: its crew's (`mount`ed).
+    pub(crate) fn field(&self, s: usize, f: usize, crew: &Crew, luck: f32) -> Side {
+        let (mut fields, realm) = self.hulls_of(s, f);
+        for x in &mut fields {
+            x.1 -= crew.of(x.0) as u32;
+        }
+        let tier = match self.systems[s].realms[f] {
+            NONE => 0,
+            r => self.realms[r as usize].tier,
+        };
+        let gear = self.crew_gear(s, f, crew).into_iter();
+        Side {
+            f,
+            luck,
+            tier,
+            tanks: gear.map(|(level, who)| Tank { level, who }).collect(),
+            fields,
+            realm: realm - crew.realm,
+            reserve: crew.reserve,
+            kills: 0,
+            lost: Default::default(),
+        }
     }
+}
 
-    /// The hulls side `f` loses in a battle in system `s`, of `lost` it'd
-    /// lose with hulls enough: the realm's, and each company's
-    /// (`Company::id`, hulls). Each is some pilot's: a merc's company's, and
-    /// when it's out, the realm's, if it has pilots standing by to take over.
-    pub(crate) fn crew_lost(
-        &mut self,
-        s: usize,
-        f: usize,
-        lost: u32,
-        crew: &Crew,
-    ) -> (u32, Vec<(u32, u32)>) {
-        let mut ids: Vec<u32> = crew.mercs.iter().map(|m| m.0).collect();
-        ids.sort_unstable();
-        ids.dedup();
-        let (fields, realm) = self.hulls_of(s, f);
-        let (mut left, mut seats) = (lost, crew.seats() as u32);
-        let (mut by, mut over) = (crew.reserve, 0);
-        let mut out: Vec<(u32, u32)> = Vec::new();
-        for id in ids {
-            let n = crew.of(id) as u32;
-            let field = fields.iter().find(|x| x.0 == id).map_or(0, |x| x.1);
-            let roll = self
-                .rng
-                .binomial(left, (n as f32 / seats.max(1) as f32).min(1.0));
-            seats -= n;
-            left -= roll;
-            let theirs = roll.min(field);
-            if theirs > 0 {
-                out.push((id, theirs));
+/// A pilot in a hull: the level of their gear, and which merc they are
+/// (`Company::id`, `Pilot::id`), if one.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Tank {
+    pub level: u8,
+    pub who: Option<(u32, u32)>,
+}
+
+/// A side in a simmed battle.
+#[derive(Clone, Debug)]
+pub(crate) struct Side {
+    pub f: usize,
+    pub luck: f32,
+    tier: u8,
+    pub tanks: Vec<Tank>,
+    /// Hulls not in play: each company's, and the realm's.
+    fields: Vec<(u32, u32)>,
+    realm: u32,
+    /// The realm's pilots standing by.
+    reserve: u32,
+    pub kills: u32,
+    /// Hulls lost: the realm's, and each company's.
+    pub lost: (u32, Vec<(u32, u32)>),
+}
+
+impl Side {
+    /// Tank `j` is destroyed, its hull lost. Its pilot takes the next: a
+    /// merc their company's, and with none left they're done, and one of the
+    /// realm's standing by takes the seat, if there is one and a hull for
+    /// them. Else it's empty.
+    pub(crate) fn remount(&mut self, j: usize) {
+        match self.tanks[j].who {
+            Some((id, _)) => {
+                match self.lost.1.iter_mut().find(|x| x.0 == id) {
+                    Some(x) => x.1 += 1,
+                    None => self.lost.1.push((id, 1)),
+                }
+                if let Some(x) = self.fields.iter_mut().find(|x| x.0 == id && x.1 > 0) {
+                    x.1 -= 1;
+                    return;
+                }
+                if self.reserve > 0 && self.realm > 0 {
+                    self.reserve -= 1;
+                    self.realm -= 1;
+                    self.tanks[j] = Tank {
+                        level: self.tier,
+                        who: None,
+                    };
+                    return;
+                }
             }
-            // As many of its seats as there's somebody to take over.
-            if roll > theirs {
-                let took = by.min(n);
-                by -= took;
-                over += (roll - theirs) * took / n;
+            None => {
+                self.lost.0 += 1;
+                if self.realm > 0 {
+                    self.realm -= 1;
+                    return;
+                }
             }
         }
-        ((left + over).min(realm), out)
+        self.tanks.swap_remove(j);
     }
 }
 
@@ -632,6 +664,11 @@ mod tests {
     #[test]
     fn played_battles_seat_the_same_pilots() {
         let mut g = Galaxy::warmed_hired(7);
+        // (somebody to fight everywhere)
+        for r in &mut g.realms {
+            r.pilots += 100;
+        }
+        g.allot(None);
         let mut n = 0;
         let mut tried = 0;
         for c in 0..g.companies.len() {
@@ -644,13 +681,15 @@ mod tests {
             }
             g.crew = Some(g.companies[c].id);
             g.stay_on();
-            let Some(&t) = g.commits(s, f).first() else {
+            // (one with somebody to fight)
+            let found = g.commits(s, f).into_iter().find_map(|t| {
+                let crews = g.crews_at(s, t);
+                let e = (0..SIDES).find(|&e| e != f && crews[e].seats() > 0)?;
+                Some((t, e, crews))
+            });
+            let Some((t, e, crews)) = found else {
                 continue;
             };
-            let crews = g.crews_at(s, t);
-            let e = (0..SIDES)
-                .find(|&e| e != f && crews[e].seats() > 0)
-                .unwrap();
             let mut map = crate::map::Map::reservoir(0);
             map.factions = [f, e].map(crate::faction::Faction::side).to_vec();
             let mut m = crate::combat::Match::new(map, 0, 11, 21);
@@ -713,8 +752,7 @@ mod tests {
                             let c = &g.companies[g.company(id).unwrap()];
                             let k = c.contract.unwrap();
                             assert!(n <= k.field && k.target as usize == s);
-                            let realm = g.systems[s].hulls[f] - g.crewed(s, f).0;
-                            assert!(crews[f].of(id) > 0 || o.lost[f].0 >= realm);
+                            assert!(crews[f].of(id) > 0);
                         }
                     }
                 }
@@ -728,5 +766,38 @@ mod tests {
         assert_eq!(per_battle(1, 10, 6), [(0, 0.9), (1, 0.1)]);
         assert_eq!(per_battle(100, 2, 6)[0], (6, 1.0));
         assert_eq!(per_battle(0, 3, 6), [(0, 1.0), (1, 0.0)]);
+    }
+
+    /// A company out of hulls partway through a battle is out of it: it
+    /// fires no more, unless there's a realm pilot to take over.
+    #[test]
+    fn a_tank_is_a_pilot_in_a_hull() {
+        let merc = |p| Tank {
+            level: 5,
+            who: Some((1, p)),
+        };
+        let mut x = Side {
+            f: 0,
+            luck: 1.0,
+            tier: 9,
+            tanks: vec![merc(1), merc(2), merc(3)],
+            fields: vec![(1, 1)],
+            realm: 50,
+            reserve: 1,
+            kills: 0,
+            lost: Default::default(),
+        };
+        // The company's last hull.
+        x.remount(0);
+        assert_eq!(x.tanks.len(), 3);
+        // The realm's one pilot takes over.
+        x.remount(1);
+        assert_eq!(x.tanks.len(), 3);
+        assert_eq!((x.tanks[1].level, x.tanks[1].who), (9, None));
+        // Nobody else does, with hulls or not.
+        x.remount(0);
+        assert_eq!(x.tanks.len(), 2);
+        assert_eq!(x.lost, (0, vec![(1, 3)]));
+        assert_eq!((x.realm, x.reserve), (49, 0));
     }
 }

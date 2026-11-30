@@ -838,6 +838,11 @@ fn galaxy_kills_teach_merc_pilots() {
         let r = g.systems[s].realms[e];
         g.realms[r as usize].tier = 20;
     }
+    // (and somebody to fly their hulls)
+    let r = g.systems[s].realms[e];
+    if r != super::realm::NONE {
+        g.realms[r as usize].pilots = 1000;
+    }
     let before: f32 = g.companies[c]
         .pilots
         .iter()

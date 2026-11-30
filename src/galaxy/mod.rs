@@ -55,7 +55,7 @@
 //!    pilot who loses a hull takes the next. A side with no pilot in a battle
 //!    isn't in it.
 //!    Each kill is a pilot's in that battle, and each loss the hull of one
-//!    (`Galaxy::crew_lost`); contracts done (world taken, hulls
+//!    (`Galaxy::sim`); contracts done (world taken, hulls
 //!    spent, time up) end.
 //! 3. *Politics.* Every few ticks realms split and merge.
 //! 4. *Sending hulls.* Each realm looks at every fight it's in, and now and
@@ -1424,69 +1424,110 @@ impl Galaxy {
     }
 
     /// Sim the battle for site `t` in system `s` between `sides` (its
-    /// attackers, then its holder), as it's played: each side's pilots in it
-    /// (`Galaxy::deal`, a little luck either way) wreck what they can, spread
-    /// over its enemies by their hulls (better armor takes more stopping,
-    /// #438), till a side's out of hulls (`clash`); each loss is some enemy
-    /// pilot's kill (`credit`), in some pilot's hull (`crew_lost`). The site
-    /// is the side's that can still field a tank, a pilot in a hull; of those
-    /// that can, the one with the most kills; its holder's, if that's even.
-    /// Hulls nobody flies aren't in it, to fire or be shot at.
+    /// attackers, then its holder), as it's played, tank by tank: each side's
+    /// pilots in it (`Galaxy::deal`, a little luck either way), each in a
+    /// hull. Tanks destroy each other, one at a time, the better guns more
+    /// often and the better armor less (#438); whoever's is destroyed takes
+    /// their side's next hull, a merc their company's (`Side::remount`). The
+    /// site is the side's that can still field a tank; of those that can, the
+    /// one with the most kills; its holder's, if that's even.
     fn sim(&mut self, s: usize, t: usize, sides: &[usize]) -> battle::Outcome {
-        let hulls = self.systems[s].hulls;
+        use crate::economy::{Part, armor_factor, damage_factor};
         let mut crews = self.crews_at(s, t);
-        for f in 0..SIDES {
-            self.mount(s, f, &mut crews[f]);
-        }
         let &holder = sides.last().expect("a battle has a holder");
-        let sides: Vec<usize> = sides
-            .iter()
-            .copied()
-            .filter(|&f| hulls[f] > 0 && crews[f].seats() > 0)
-            .collect();
+        let mut field: Vec<roster::Side> = Vec::new();
+        for &f in sides {
+            self.mount(s, f, &mut crews[f]);
+            let luck = self.rng.range(1.0 - LUCK, 1.0 + LUCK);
+            let side = self.field(s, f, &crews[f], luck);
+            field.push(side);
+        }
         let mut o = battle::Outcome {
             site: Some(t),
             lost: Default::default(),
             winner: None,
             scrap: Vec::new(),
         };
-        let mut fire = [0.0; SIDES];
-        for &f in &sides {
-            fire[f] = self.crew_fire(s, f, &crews[f]) * self.rng.range(1.0 - LUCK, 1.0 + LUCK);
-        }
-        let by = self.clash(s, &fire, &sides, &crews);
-        let mut kills = [0u32; SIDES];
-        let mut left = [0; SIDES];
-        for &f in &sides {
-            let x: f32 = by[f].iter().sum();
-            let lost = self.rng.binomial(hulls[f], (x / hulls[f] as f32).min(1.0));
-            let (realm, mercs) = self.crew_lost(s, f, lost, &crews[f]);
-            let lost = realm + mercs.iter().map(|m| m.1).sum::<u32>();
-            left[f] = self.flyable(s, f, &crews[f]) - lost;
-            // Whose kills they are.
-            let mut theirs = [0u32; SIDES];
-            let (mut n, mut rest) = (lost, x);
-            for g in 0..SIDES {
-                if by[f][g] > 0.0 {
-                    let k = self.rng.binomial(n, (by[f][g] / rest.max(1e-6)).min(1.0));
-                    theirs[g] = k;
-                    kills[g] += k;
-                    n -= k;
-                    rest -= by[f][g];
+        let mut left = 1.0f32;
+        while field.iter().filter(|x| !x.tanks.is_empty()).count() > 1 {
+            // The next shot that'd destroy an unarmored tank, whenever it comes.
+            let rate: f32 = field
+                .iter()
+                .flat_map(|x| x.tanks.iter().map(|k| x.luck * damage_factor(k.level)))
+                .sum::<f32>()
+                * self.rules.kill;
+            left += (1.0 - self.rng.f32()).max(1e-9).ln() / rate.max(1e-6);
+            if left <= 0.0 {
+                break;
+            }
+            // Whose it was.
+            let mut y = self.rng.f32() * rate / self.rules.kill;
+            let mut by = None;
+            'by: for (a, x) in field.iter().enumerate() {
+                for (i, k) in x.tanks.iter().enumerate() {
+                    by = Some((a, i));
+                    y -= x.luck * damage_factor(k.level);
+                    if y < 0.0 {
+                        break 'by;
+                    }
                 }
             }
-            let scrap = self.credit(s, f, &theirs, &crews);
-            o.scrap.extend(scrap);
-            o.lost[f] = (realm, mercs);
+            let Some((a, i)) = by else { break };
+            // And at which of the others'.
+            let foes = (0..field.len()).filter(|&b| b != a);
+            let n: usize = foes.clone().map(|b| field[b].tanks.len()).sum();
+            let mut k = self.rng.index(n);
+            let mut at = None;
+            for b in foes {
+                if k < field[b].tanks.len() {
+                    at = Some((b, k));
+                    break;
+                }
+                k -= field[b].tanks.len();
+            }
+            let Some((b, j)) = at else { break };
+            let hit = field[b].tanks[j];
+            if self.rng.f32() >= 1.0 / armor_factor(hit.level) {
+                continue;
+            }
+            field[a].kills += 1;
+            // The wreck's a merc's to take apart; a realm's pilots learn nothing.
+            if let Some((id, p)) = field[a].tanks[i].who {
+                let kit = hit.who.and_then(|(id, p)| {
+                    let c = &self.companies[self.company(id)?];
+                    c.pilots.iter().find(|x| x.id == p).map(|p| p.kit())
+                });
+                let parts = match kit {
+                    Some((hull, turret)) => Some((Part::Hull(hull), Part::Turret(turret))),
+                    None => {
+                        let maker = Faction::side(field[b].f);
+                        let (hulls, guns) = (maker.hulls(), maker.turrets());
+                        (!hulls.is_empty() && !guns.is_empty()).then(|| {
+                            (
+                                Part::Hull(hulls[self.rng.index(hulls.len())]),
+                                Part::Turret(guns[self.rng.index(guns.len())]),
+                            )
+                        })
+                    }
+                };
+                if let Some((hull, gun)) = parts {
+                    o.scrap.push((id, p, hull, hit.level));
+                    o.scrap.push((id, p, gun, hit.level));
+                }
+            }
+            field[b].remount(j);
         }
         // (the holder first: it's its, if that's even)
         let mut best: Option<(usize, u32)> = None;
-        for &f in sides.iter().rev().filter(|&&f| left[f] > 0) {
-            if best.is_none_or(|(_, k)| kills[f] > k) {
-                best = Some((f, kills[f]));
+        for x in field.iter().rev().filter(|x| !x.tanks.is_empty()) {
+            if best.is_none_or(|(_, k)| x.kills > k) {
+                best = Some((x.f, x.kills));
             }
         }
         o.winner = Some(best.map_or(holder, |b| b.0));
+        for x in field {
+            o.lost[x.f] = x.lost;
+        }
         o
     }
 
@@ -1600,57 +1641,6 @@ impl Galaxy {
                 win: win[f],
             })
             .collect()
-    }
-
-    /// Side `f` lost hulls in a battle in system `s` (#438), to each side as
-    /// many as `theirs`: each is a kill by one of that side's `crews` there,
-    /// by their guns. A merc takes apart the wreck; a realm's pilots fly its
-    /// researched tier, and learn nothing from wrecks. Returns the wrecks to
-    /// take apart.
-    fn credit(
-        &mut self,
-        s: usize,
-        f: usize,
-        theirs: &[u32; SIDES],
-        crews: &[roster::Crew; SIDES],
-    ) -> Vec<battle::Scrap> {
-        let mut out = Vec::new();
-        let level = self.crew_level(s, f, &crews[f]);
-        let maker = Faction::side(f);
-        let made = |hull: bool| -> Vec<crate::economy::Part> {
-            crate::economy::PARTS
-                .into_iter()
-                .filter(|p| p.maker() == maker)
-                .filter(|p| matches!(p, crate::economy::Part::Hull(_)) == hull)
-                .collect()
-        };
-        let (bodies, guns) = (made(true), made(false));
-        if bodies.is_empty() || guns.is_empty() {
-            return out;
-        }
-        for g in (0..SIDES).filter(|&g| theirs[g] > 0 && !crews[g].mercs.is_empty()) {
-            let pilots: Vec<(f32, Option<(u32, u32)>)> = self
-                .crew_gear(s, g, &crews[g])
-                .into_iter()
-                .map(|(level, who)| (crate::economy::damage_factor(level), who))
-                .collect();
-            let fire: f32 = pilots.iter().map(|p| p.0).sum();
-            for _ in 0..theirs[g] {
-                let mut y = self.rng.f32() * fire;
-                let who = pilots.iter().find(|p| {
-                    y -= p.0;
-                    y < 0.0
-                });
-                let Some(&(_, Some((id, p)))) = who else {
-                    continue;
-                };
-                let body = bodies[self.rng.index(bodies.len())];
-                let gun = guns[self.rng.index(guns.len())];
-                out.push((id, p, body, level));
-                out.push((id, p, gun, level));
-            }
-        }
-        out
     }
 
     /// Side `f` loses hulls in system `s`: `realm` of the realm's, and each
