@@ -772,7 +772,14 @@ impl Galaxy {
         fights
             .into_iter()
             .filter(|(t, sides)| {
-                sides.contains(&f) && (0..SIDES).any(|g| g != f && crews[t][g].seats() > 0)
+                // (who'd be fought there: see `site_enemies`)
+                let holder = self.sites[*t].owner as usize;
+                let foe = |g: usize| g != f && crews[t][g].seats() > 0;
+                sides.contains(&f)
+                    && match holder == f {
+                        true => (0..SIDES).any(foe),
+                        false => foe(holder),
+                    }
             })
             .map(|x| x.0)
             .collect()
@@ -1239,12 +1246,20 @@ impl Galaxy {
     fn site_enemies(&self, s: usize, f: usize) -> Vec<usize> {
         let sys = &self.systems[s];
         let present = self.present(s);
-        // Who attacks each site this tick.
+        // Who attacks each site this tick: whoever has pilots in it, first.
         let mut attacker: Vec<Option<usize>> = vec![None; self.site_range(s).len()];
-        for g in (0..SIDES).filter(|&g| self.fighting(s, g)) {
-            for t in self.targets(s, g) {
-                attacker[t - sys.sites.0 as usize].get_or_insert(g);
-            }
+        let fights = self.fights(s);
+        let crews = self.deal(s, &fights, None);
+        for (t, sides) in &fights {
+            let attackers = || {
+                sides
+                    .iter()
+                    .copied()
+                    .filter(|&g| g != self.sites[*t].owner as usize)
+            };
+            attacker[t - sys.sites.0 as usize] = attackers()
+                .find(|&g| crews[t][g].seats() > 0)
+                .or_else(|| attackers().next());
         }
         let strongest = (0..SIDES)
             .filter(|&g| present[g] && self.hostile(f, g))
