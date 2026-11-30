@@ -33,11 +33,9 @@
 //! employer's side's, so a side's allocation drawn from that system is part
 //! merc, in proportion: if a third of the side's hulls here are a
 //! company's, a third of what it brings is. (Mercs on contract elsewhere
-//! stay on their own contracts.) The side's **seats** are split by the
-//! mercs' share of its force in the system itself (the attack they were
-//! hired to make up), rounded, but never more seats than merc hulls, and
-//! never all of them while the side brings any hulls of the realm's own;
-//! then between its companies by their hulls (`Battle::company_seats`).
+//! stay on their own contracts.) The side's **seats** are its pilots' in
+//! this battle, its realm's and each company's, dealt as for any battle
+//! (see `roster`); those with no pilot are empty.
 //! Each company's tanks are in its colors, flown by its pilots, and come
 //! back in its own hulls while it has any, after that as the realm's. Each
 //! company's tanks lost come off its contract (and count towards its cap);
@@ -53,7 +51,8 @@
 //! its contract, more at higher rank ([`own_hulls`], #385): its bots can't
 //! spend them, only your deaths do.
 
-use super::{AT_WAR, Galaxy, SHIELD_SEATS, SIDES, SiteKind};
+use super::roster::Crew;
+use super::{AT_WAR, Galaxy, SIDES, SiteKind};
 use crate::combat::Match;
 use crate::faction::Faction;
 
@@ -80,10 +79,8 @@ pub struct Battle {
     /// Each team's merc hulls, by company: (`Company::id`, hulls). They're
     /// among its allocation.
     hired: Vec<Vec<(u32, u32)>>,
-    /// How many of each company's hulls its crew can fly at once.
-    crews: Vec<Vec<u32>>,
-    /// Each team's mercs' share of its firing hulls in the system.
-    share: Vec<f32>,
+    /// Each team's pilots in it (`roster`), but you.
+    pub crews: Vec<Crew>,
     /// The site fought over (index into `Galaxy::sites`): a production site
     /// of the system's holder among the sides.
     pub site: Option<usize>,
@@ -206,6 +203,10 @@ pub fn deploy(g: &mut Galaxy, m: &mut Match) -> Battle {
 /// or hold `system` for the match's first side, and bringing at least a hull.
 pub fn deploy_at(g: &Galaxy, m: &mut Match, system: usize, site: usize) -> Option<Battle> {
     let b = g.muster_crew(system, &m.factions, Some(site))?;
+    // Nobody there to fight.
+    if b.crews.iter().skip(1).all(|c| c.seats() == 0) {
+        return None;
+    }
     Some(begin(g, m, b))
 }
 
@@ -243,9 +244,11 @@ fn seats(m: &Match) -> usize {
 
 pub(super) fn begin(g: &Galaxy, m: &mut Match, mut b: Battle) -> Battle {
     for team in 0..b.sides.len() {
-        if b.shielded[team] {
-            m.close_seats(team, SHIELD_SEATS);
-        }
+        // A seat for each pilot in it, and no more.
+        let seats = m.seats(team);
+        let you = b.you(team);
+        b.crews[team].fit(seats.saturating_sub(you));
+        m.close_seats(team, seats - b.crews[team].seats() - you);
     }
     m.set_allocation(&b.allocation);
     for team in 0..b.sides.len() {
@@ -289,8 +292,14 @@ fn kit(g: &Galaxy, m: &mut Match, b: &mut Battle) {
             }
             let k = m.seat_company(i);
             match k.and_then(|k| companies[k].map(|c| (k, c))) {
-                Some((k, c)) if !c.pilots.is_empty() => {
-                    let p = next[k] % c.pilots.len();
+                Some((k, c))
+                    if let Some(p) = b.crews[team]
+                        .mercs
+                        .iter()
+                        .filter(|x| x.0 == c.id)
+                        .nth(next[k])
+                        .and_then(|x| c.pilots.iter().position(|p| p.id == x.1)) =>
+                {
                     next[k] += 1;
                     // Their own kit, whoever hired them (#481).
                     let (hull, turret) = c.pilots[p].kit();
@@ -326,52 +335,27 @@ impl Battle {
             .map_or(0, |h| h.iter().map(|&(_, n)| n).sum())
     }
 
-    /// Of team `team`'s `seats`, how many are the Company's: the mercs'
-    /// share of its hulls in the system, rounded; never more than its merc
-    /// hulls, and not all of them (it's the realm's fight) unless the side
-    /// brings no hulls of the realm's own. With your company there, at least
-    /// one: yours.
-    pub fn merc_seats(&self, team: usize, seats: usize) -> usize {
-        let share = self.share.get(team).copied().unwrap_or(0.0).min(1.0);
-        let mut n = (share * seats as f32).round() as usize;
-        let realm: u32 = self
-            .sources
-            .get(team)
-            .map_or(0, |s| s.iter().map(|h| h.1).sum());
-        if realm >= 1 {
-            n = n.min(seats.saturating_sub(1));
-        }
-        if team == 0 && self.crew.is_some() {
-            n = n.max(1);
-        }
-        n.min(self.mercs(team) as usize)
+    /// You're in team `team`: 1, else 0.
+    fn you(&self, team: usize) -> usize {
+        (team == 0 && self.crew.is_some()) as usize
     }
 
-    /// Team `team`'s merc seats (`merc_seats`), each company's (#493), as
-    /// they're listed in `hired`: by how many hulls each crew flies, never
-    /// more seats than hulls; with your company there (first, on your
-    /// side), at least one: yours.
+    /// Of team `team`'s `seats`, how many are the Company's: the mercs'
+    /// among its pilots, and you.
+    pub fn merc_seats(&self, team: usize, seats: usize) -> usize {
+        self.company_seats(team, seats).iter().sum()
+    }
+
+    /// Team `team`'s merc seats, each company's (#493), as they're listed in
+    /// `hired`: its pilots in it, and you (your company's first, on your side).
     pub fn company_seats(&self, team: usize, seats: usize) -> Vec<usize> {
-        let hired = self.hired.get(team).map_or(&[][..], |h| &h[..]);
-        let mut n = self.merc_seats(team, seats);
-        let mut out = vec![0; hired.len()];
-        if team == 0 && self.crew.is_some() && n > 0 {
-            out[0] = 1;
-            n -= 1;
-        }
-        // Whole seats by hulls flown, never past a company's hulls.
-        let crews = self.crews.get(team).map_or(&[][..], |c| &c[..]);
-        let flown = |k: usize| crews.get(k).copied().unwrap_or(hired[k].1);
-        while n > 0 {
-            let share = |k: usize| flown(k) as f32 / (out[k] + 1) as f32;
-            let Some(k) = (0..hired.len())
-                .filter(|&k| (out[k] as u32) < hired[k].1)
-                .max_by(|&a, &b| share(a).total_cmp(&share(b)))
-            else {
-                break;
-            };
-            out[k] += 1;
-            n -= 1;
+        let mut left = seats;
+        let mut out = Vec::new();
+        for (k, &(id, _)) in self.hired(team).iter().enumerate() {
+            let you = if k == 0 { self.you(team) } else { 0 };
+            let n = (self.crews[team].of(id) + you).min(left);
+            left -= n;
+            out.push(n);
         }
         out
     }
@@ -529,8 +513,6 @@ impl Galaxy {
         let mut allocation = Vec::new();
         let mut sources = Vec::new();
         let mut hired = Vec::new();
-        let mut crews = Vec::new();
-        let mut share = Vec::new();
         for (team, &f) in sides.iter().enumerate() {
             let (mut companies, mercs) = self.on_contract(system, f);
             // On your side, your company first among them: you're its.
@@ -543,24 +525,6 @@ impl Galaxy {
             // Every hull it has here, the mercs' among them.
             let want = self.reach(system, f);
             let from = vec![(system, want.saturating_sub(mercs))];
-            // Seats go by pilots, not hulls.
-            let crew: Vec<u32> = companies
-                .iter()
-                .map(|&(id, h)| {
-                    let pilots = self
-                        .company(id)
-                        .map_or(0, |c| self.companies[c].pilots.len());
-                    h.min(pilots as u32)
-                })
-                .collect();
-            let able = self.able(system, f);
-            let crewed: u32 = crew.iter().sum();
-            share.push(if able > 0.0 {
-                (crewed as f32 / able).min(1.0)
-            } else {
-                0.0
-            });
-            crews.push(crew);
             let theirs = companies;
             allocation.push(want);
             sources.push(from);
@@ -582,6 +546,26 @@ impl Galaxy {
             .iter()
             .map(|&f| self.under_shield(system, site, f))
             .collect();
+        // Who's in it: as the tick's pilots are dealt, or if it isn't one of
+        // its battles, as they would be if it were the only one.
+        let fights = self.fights(system);
+        let at = site.unwrap_or(usize::MAX);
+        let mut crews: Vec<Crew> = match site {
+            None => vec![Crew::default(); sides.len()],
+            Some(_) => {
+                let fights = match fights.iter().any(|x| x.0 == at) {
+                    true => fights,
+                    false => vec![(at, sides.clone())],
+                };
+                let dealt = self.deal(system, &fights, None);
+                sides.iter().map(|&f| dealt[&at][f].clone()).collect()
+            }
+        };
+        if let (Some(id), Some(i)) = (crew, site) {
+            let hulls = hired[0].first().map_or(0, |h: &(u32, u32)| h.1);
+            let seats = self.seats_for(system, i, sides[0]) as usize;
+            crews[0].seat_you(id, hulls as usize, seats);
+        }
         Some(Battle {
             system,
             sides,
@@ -589,7 +573,6 @@ impl Galaxy {
             sources,
             hired,
             crews,
-            share,
             site,
             shielded,
             crew,
@@ -1119,6 +1102,10 @@ mod merc_tests {
         let mut g = Galaxy::new(1);
         let t = 0;
         let e = g.systems[t].owner();
+        // (pilots for every hull)
+        for x in &mut g.realms {
+            x.pilots = 10_000;
+        }
         let r = g
             .realms
             .iter()
@@ -1166,14 +1153,17 @@ mod merc_tests {
         };
         let (b, m) = battle(&g);
         assert_eq!(b.shielded, vec![true, false]);
-        assert_eq!((m.seats(0), m.seats(1)), (6 - SHIELD_SEATS, 6));
+        assert_eq!(
+            (m.seats(0), m.seats(1)),
+            (6 - crate::galaxy::SHIELD_SEATS, 6)
+        );
         let fielded = |m: &Match, team: usize| {
             m.fighters
                 .iter()
                 .filter(|f| f.team == team && f.alive)
                 .count()
         };
-        assert_eq!(fielded(&m, 0), 6 - SHIELD_SEATS);
+        assert_eq!(fielded(&m, 0), 6 - crate::galaxy::SHIELD_SEATS);
         assert_eq!(fielded(&m, 1), 6);
         assert!(m.fighters[0].alive, "never your seat");
         // Its generators on the site's planet damaged: no shield.
@@ -1209,9 +1199,8 @@ mod merc_tests {
     }
 
     /// Mercs under contract in the battle's system are part of their side's
-    /// allocation, in proportion to their share of its hulls there, and so
-    /// are its seats: never all of them while the realm brings hulls of its
-    /// own. A side with no company there brings no mercs.
+    /// allocation, and its seats are shared by pilots: never all the mercs'
+    /// while the realm brings pilots of its own. A side with no company there brings no mercs.
     #[test]
     fn hired_sides_bring_mercs() {
         let (g, t, sides) = staged(20, 40);
@@ -1228,14 +1217,14 @@ mod merc_tests {
         );
         assert_eq!(b.mercs(1), 0);
         assert_eq!(b.merc_seats(1, 6), 0);
-        // Mostly mercs: all but one seat, the realm's.
+        // Mostly mercs: all but one seat, the realm's (of five: it's under a shield).
         let (g, t, sides) = staged(100, 5);
         let b = g.muster_at(t, &sides, None, None).unwrap();
-        assert_eq!(b.merc_seats(0, 6), 5);
+        assert_eq!(b.merc_seats(0, 6), 4);
         // All mercs: every seat.
         let (g, t, sides) = staged(20, 0);
         let b = g.muster_at(t, &sides, None, None).unwrap();
-        assert_eq!(b.merc_seats(0, 6), 6);
+        assert_eq!(b.merc_seats(0, 6), 5);
         // Never more seats than merc hulls.
         let (g, t, sides) = staged(2, 0);
         let b = g.muster_at(t, &sides, None, None).unwrap();

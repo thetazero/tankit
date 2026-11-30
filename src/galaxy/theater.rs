@@ -760,22 +760,22 @@ impl Galaxy {
     }
 
     /// The battles side `f` commits to in system `s` this tick: its own
-    /// attacks, and the defense of each of its sites an enemy attacks.
+    /// attacks, and the defense of each of its sites an enemy attacks, with
+    /// somebody to fight in each.
     pub fn commits(&self, s: usize, f: usize) -> Vec<usize> {
         if !self.fighting(s, f) {
             return Vec::new();
         }
-        let present = self.present(s);
-        let mut out = self.targets(s, f);
-        for g in (0..SIDES).filter(|&g| present[g] && self.hostile(f, g) && self.fighting(s, g)) {
-            for t in self.targets(s, g) {
-                if self.sites[t].owner as usize == f && !out.contains(&t) {
-                    out.push(t);
-                }
-            }
-        }
-        out.sort();
-        out
+        // (with nobody flying for the other side, there's no battle)
+        let fights = self.fights(s);
+        let crews = self.deal(s, &fights, None);
+        fights
+            .into_iter()
+            .filter(|(t, sides)| {
+                sides.contains(&f) && (0..SIDES).any(|g| g != f && crews[t][g].seats() > 0)
+            })
+            .map(|x| x.0)
+            .collect()
     }
 
     /// The ships with work for you: companies on a contract with a battle
