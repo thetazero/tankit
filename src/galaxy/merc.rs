@@ -1182,15 +1182,16 @@ impl Galaxy {
                     let gun = (crews * kit + own_fire) * pf / able;
                     let foes = he.min(crew_e).floor() as u32;
                     let them = super::roster::per_battle(foes, battles, seats as u32);
-                    // Battle by battle: the chance it wins one (`even`, with
-                    // nobody in it), and the hulls each side loses in it.
-                    let fight = |seats: f32, even: f32| {
+                    // Battle by battle: the chance it wins one, the hulls each
+                    // side loses in it, and the chance nobody's in it.
+                    let fight = |seats: f32| {
                         let us = super::roster::per_battle(
                             (crews + own_fire) as u32,
                             battles,
                             seats as u32,
                         );
                         let (mut won, mut killed, mut died) = (0.0, 0.0, 0.0);
+                        let mut empty = 0.0;
                         for (x, p) in us {
                             for (y, q) in them {
                                 let part = p * q;
@@ -1199,7 +1200,10 @@ impl Galaxy {
                                 }
                                 won += part
                                     * match (x, y) {
-                                        (0, 0) => even,
+                                        (0, 0) => {
+                                            empty += part;
+                                            0.0
+                                        }
                                         (0, _) => 0.0,
                                         (_, 0) => 1.0,
                                         _ => {
@@ -1212,19 +1216,20 @@ impl Galaxy {
                                     };
                             }
                         }
-                        (won, killed, died)
+                        (won, killed, died, empty)
                     };
                     // Theirs open to it (while generators are up, those and
                     // what they don't shield, a seat short), and its own.
                     // (each worked out only if there's a battle for it)
-                    let none = (1.0, 0.0, 0.0);
-                    let (held, kill_h, dead_h) = match mine > 0.0 {
-                        true => fight(seats, 1.0),
-                        false => none,
+                    // (one with nobody in it stays its holder's)
+                    let open = (mine > 0.0 || gens < 1.0).then(|| fight(seats));
+                    let (held, kill_h, dead_h) = match open {
+                        Some((won, k, d, empty)) if mine > 0.0 => (won + empty, k, d),
+                        _ => (1.0, 0.0, 0.0),
                     };
-                    let (at, kill_a, dead_a) = match gens >= 1.0 {
-                        true => fight(short, 0.0),
-                        false => fight(seats, 0.0),
+                    let (at, kill_a, dead_a, _) = match open {
+                        Some(x) if gens < 1.0 => x,
+                        _ => fight(short),
                     };
                     let mine_then = mine;
                     let won = (at * fought).min(theirs);
