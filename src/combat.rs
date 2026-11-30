@@ -1212,11 +1212,11 @@ impl Match {
     }
 
     /// Close `n` of side `team`'s seats for the round (before it starts):
-    /// its last ones, never the player's nor its only one. They stay empty,
+    /// its last ones, never the player's. They stay empty,
     /// so it fights with fewer tanks in play at once (under a shield, #426).
     pub fn close_seats(&mut self, team: usize, n: usize) {
         self.closed.resize(self.fighters.len(), false);
-        let mut left = n.min(self.seats(team).saturating_sub(1));
+        let mut left = n;
         for i in (1..self.fighters.len()).rev() {
             if left == 0 {
                 break;
@@ -1244,10 +1244,11 @@ impl Match {
         self.hulls.as_ref().map(|h| h[team])
     }
 
-    /// Side `team` has spent its allocation: no hulls left and no tank in
-    /// play.
+    /// Side `team` can't field a tank: no tank in play, and no hulls left or
+    /// no seats to fly them.
     pub fn spent(&self, team: usize) -> bool {
-        self.hulls_left(team) == Some(0) && !self.fighters.iter().any(|f| f.team == team && f.alive)
+        (self.hulls_left(team) == Some(0) || self.seats(team) == 0)
+            && !self.fighters.iter().any(|f| f.team == team && f.alive)
     }
 
     /// Your company has run out of hulls with you down (#361): you're done.

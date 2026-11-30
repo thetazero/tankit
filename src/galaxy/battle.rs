@@ -203,10 +203,6 @@ pub fn deploy(g: &mut Galaxy, m: &mut Match) -> Battle {
 /// or hold `system` for the match's first side, and bringing at least a hull.
 pub fn deploy_at(g: &Galaxy, m: &mut Match, system: usize, site: usize) -> Option<Battle> {
     let b = g.muster_crew(system, &m.factions, Some(site))?;
-    // Nobody there to fight.
-    if b.crews.iter().skip(1).all(|c| c.seats() == 0) {
-        return None;
-    }
     Some(begin(g, m, b))
 }
 

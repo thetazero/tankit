@@ -1186,8 +1186,8 @@ fn fleets_take_time_and_land() {
     assert!(g.flight(1.0) == 1 && g.flight(g.rules.ftl_speed * 2.5) == 3);
 }
 
-/// Hulls with nobody to fly them don't fight: whoever has pilots takes the
-/// site, without a shot (and the enemy's hulls aren't there to be shot at).
+/// Hulls with nobody to fly them aren't in the battle, to fire or be shot
+/// at: whoever fields a tank wins it.
 #[test]
 fn nobody_flying_is_nobody_fighting() {
     let mut g = Galaxy::with_size(1, 50, Vec2::splat(20.0), Rules::default());
@@ -1204,11 +1204,33 @@ fn nobody_flying_is_nobody_fighting() {
     g.allot(None);
     let held = g.systems[s].held[other];
     assert!(!g.targets(s, other).is_empty());
-    assert!(g.commits(s, other).is_empty(), "nobody to fight");
+    assert!(!g.commits(s, other).is_empty(), "a battle, all the same");
     g.battles(None);
     assert!(g.systems[s].held[other] > held);
     assert_eq!(g.systems[s].hulls[owner], 30_000);
     assert_eq!(g.systems[s].hulls[other], 100);
+}
+
+/// A site only changes hands in a battle, and winning one takes a pilot: a
+/// world with nobody to hold it is taken by somebody, or it isn't.
+#[test]
+fn empty_worlds_take_pilots_too() {
+    for pilots in [0, 10_000] {
+        let mut g = Galaxy::with_size(1, 50, Vec2::splat(20.0), Rules::default());
+        let s = 0;
+        let owner = g.systems[s].owner();
+        let other = (owner + 1) % super::PEOPLES;
+        crewed(&mut g);
+        g.systems[s].hulls = [0; SIDES];
+        g.systems[s].hulls[other] = 30_000;
+        let r = g.systems[s].realms[other] as usize;
+        g.realms[r].pilots = pilots;
+        let held = g.systems[s].held[other];
+        assert!(!g.commits(s, other).is_empty());
+        g.battles(None);
+        assert_eq!(g.systems[s].held[other] > held, pilots > 0);
+        assert_eq!(g.systems[s].hulls[other], 30_000);
+    }
 }
 
 /// Planets have 0 to 3 outposts, one or two mostly, which make nothing (#547).

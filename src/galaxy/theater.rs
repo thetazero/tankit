@@ -751,7 +751,7 @@ impl Galaxy {
 
     /// The sites side `f` is fighting for in system `s`: every enemy site there.
     pub fn front(&self, s: usize, f: usize) -> Vec<usize> {
-        if !self.fighting(s, f) {
+        if !self.present(s)[f] {
             return Vec::new();
         }
         self.site_range(s)
@@ -760,29 +760,10 @@ impl Galaxy {
     }
 
     /// The battles side `f` commits to in system `s` this tick: its own
-    /// attacks, and the defense of each of its sites an enemy attacks, with
-    /// somebody to fight in each.
+    /// attacks, and the defense of each of its sites an enemy attacks.
     pub fn commits(&self, s: usize, f: usize) -> Vec<usize> {
-        if !self.fighting(s, f) {
-            return Vec::new();
-        }
-        // (with nobody flying for the other side, there's no battle)
-        let fights = self.fights(s);
-        let crews = self.deal(s, &fights, None);
-        fights
-            .into_iter()
-            .filter(|(t, sides)| {
-                // (who'd be fought there: see `site_enemies`)
-                let holder = self.sites[*t].owner as usize;
-                let foe = |g: usize| g != f && crews[t][g].seats() > 0;
-                sides.contains(&f)
-                    && match holder == f {
-                        true => (0..SIDES).any(foe),
-                        false => foe(holder),
-                    }
-            })
-            .map(|x| x.0)
-            .collect()
+        let fights = self.fights(s).into_iter();
+        fights.filter(|x| x.1.contains(&f)).map(|x| x.0).collect()
     }
 
     /// The ships with work for you: companies on a contract with a battle
@@ -939,10 +920,6 @@ impl Galaxy {
             let fights = commits.iter().filter(|&&i| at[i - first] == e).count();
             (fights, sys.hulls[e], sys.held[e])
         })?;
-        // Nobody there to fight.
-        if sys.hulls[enemy] == 0 {
-            return None;
-        }
         let wage = match self.on_job() {
             Some((mine, _)) if mine == c => self.job.map_or(0.0, |j| j.wage),
             _ => self.wage_for_you(c),

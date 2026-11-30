@@ -169,9 +169,6 @@ pub struct Rules {
     /// Seats a side has in a battle, as in a played one: an attacker under
     /// an enemy's shield fights with `SHIELD_SEATS` fewer.
     pub seats: f32,
-    /// Most a side alone in a system walks into of the enemy's unguarded
-    /// sites a tick.
-    pub blitz: u32,
     /// A realm keeps at least this fraction of a quiet system's hulls home.
     pub keep: f32,
     /// How far from its seat a realm can rule, light years: holdings past
@@ -248,7 +245,6 @@ impl Default for Rules {
             ftl_speed: 40.0,
             kill: 6.7,
             seats: 6.0,
-            blitz: 2,
             keep: 0.3,
             reach: 800.0,
             fold: 12,
@@ -1264,17 +1260,10 @@ impl Galaxy {
     /// site it attacks, and each of its own that's attacked.
     pub(crate) fn battles_in(&self, s: usize) -> [u32; SIDES] {
         let mut n = [0; SIDES];
-        let mut attacked: Vec<usize> = Vec::new();
-        for f in (0..SIDES).filter(|&f| self.fighting(s, f)) {
-            for t in self.targets(s, f) {
+        for (_, sides) in self.fights(s) {
+            for f in sides {
                 n[f] += 1;
-                if !attacked.contains(&t) {
-                    attacked.push(t);
-                }
             }
-        }
-        for t in attacked {
-            n[self.sites[t].owner as usize] += 1;
         }
         n
     }
@@ -1319,13 +1308,14 @@ impl Galaxy {
             realm.seats_now = 0.0;
         }
         for s in 0..self.systems.len() {
+            let battles = self.battles_in(s);
             for f in 0..SIDES {
                 let r = self.systems[s].realms[f];
-                if r != NONE && self.fighting(s, f) {
+                if r != NONE && battles[f] > 0 && self.systems[s].hulls[f] > 0 {
                     let (mercs, crewed) = self.crewed(s, f);
                     let own = self.systems[s].hulls[f] - mercs;
                     // Its own seats there, past its mercs'.
-                    let seats = (self.rules.seats as u32 * self.battles_in(s)[f].max(1))
+                    let seats = (self.rules.seats as u32 * battles[f])
                         .saturating_sub(crewed)
                         .min(own);
                     let realm = &mut self.realms[r as usize];
@@ -1400,45 +1390,20 @@ impl Galaxy {
         let mut settled = None;
         for s in 0..self.systems.len() {
             let here = played.filter(|p| p.battle.system == s);
-            let present = self.present(s);
-            let war = (0..SIDES).any(|f| self.fighting(s, f));
-            if !war && here.is_none() {
-                // Nobody here to fight: each side holds what it has, and
-                // walks into any enemy site left unguarded.
-                for f in 0..SIDES {
-                    if present[f] {
-                        self.hold(s, f);
-                    }
-                }
-                continue;
-            }
-            self.fought_at[s] = self.tick;
-            let targets: [Vec<usize>; SIDES] = std::array::from_fn(|f| match war {
-                true if self.fighting(s, f) => self.targets(s, f),
-                _ => Vec::new(),
-            });
             let played_site = here.and_then(|p| p.battle.site);
             // Who's in each, as they begin.
             let mut fights = self.fights(s);
+            if fights.is_empty() && here.is_none() {
+                continue;
+            }
+            self.fought_at[s] = self.tick;
             fights.retain(|x| Some(x.0) != played_site);
             let crews = self.deal(s, &fights, here.map(|p| &p.battle));
             self.dealt = Some((s, crews));
             if let Some(p) = here {
                 settled = Some(self.settle(p));
             }
-            let mut sites: Vec<usize> = targets.iter().flatten().copied().collect();
-            sites.sort();
-            sites.dedup();
-            for t in sites.into_iter().filter(|&t| Some(t) != played_site) {
-                let holder = self.sites[t].owner as usize;
-                let hulls = self.systems[s].hulls;
-                let mut sides: Vec<usize> = (0..SIDES)
-                    .filter(|&f| f != holder && hulls[f] > 0 && targets[f].contains(&t))
-                    .collect();
-                if sides.is_empty() {
-                    continue;
-                }
-                sides.push(holder);
+            for (t, sides) in fights {
                 let o = self.sim(s, t, &sides);
                 self.fight(s, &o);
             }
@@ -1461,9 +1426,9 @@ impl Galaxy {
     /// over its enemies by their hulls (better armor takes more stopping,
     /// #438), till a side's out of hulls (`clash`); each loss is some enemy
     /// pilot's kill (`credit`), in some pilot's hull (`crew_lost`). The site
-    /// is the side's with the most kills, of those with hulls left; its
-    /// holder's, if that's even. A side with nobody in it isn't in it: alone,
-    /// the other takes the site without a fight.
+    /// is the side's that can still field a tank, a pilot in a hull; of those
+    /// that can, the one with the most kills; its holder's, if that's even.
+    /// Hulls nobody flies aren't in it, to fire or be shot at.
     fn sim(&mut self, s: usize, t: usize, sides: &[usize]) -> battle::Outcome {
         let hulls = self.systems[s].hulls;
         let crews = self.crews_at(s, t);
@@ -1476,12 +1441,9 @@ impl Galaxy {
         let mut o = battle::Outcome {
             site: Some(t),
             lost: Default::default(),
-            winner: Some(sides.first().copied().unwrap_or(holder)),
+            winner: None,
             scrap: Vec::new(),
         };
-        if sides.len() < 2 {
-            return o;
-        }
         let mut fire = [0.0; SIDES];
         for &f in &sides {
             fire[f] = self.crew_fire(s, f, &crews[f]) * self.rng.range(1.0 - LUCK, 1.0 + LUCK);
@@ -1491,9 +1453,6 @@ impl Galaxy {
         let mut left = hulls;
         for &f in &sides {
             let x: f32 = by[f].iter().sum();
-            if x <= 0.0 {
-                continue;
-            }
             let lost = self.rng.binomial(hulls[f], (x / hulls[f] as f32).min(1.0));
             left[f] -= lost;
             // Whose kills they are.
@@ -1816,18 +1775,6 @@ impl Galaxy {
             }
         }
         up
-    }
-
-    /// Side `f` has no enemy in system `s`: it walks into enemy sites
-    /// nobody's left to defend, a few a tick. (Its damaged generators are
-    /// repaired with everyone's nobody fought over.)
-    fn hold(&mut self, s: usize, f: usize) {
-        for _ in 0..self.rules.blitz {
-            let Some(&i) = self.targets(s, f).first() else {
-                return;
-            };
-            self.win(s, i, f);
-        }
     }
 
     /// What each side can spare where: hulls beyond what it keeps home.

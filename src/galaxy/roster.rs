@@ -4,7 +4,9 @@
 //! A pilot is a whole pilot, in one seat of one battle a tick. A seat with
 //! no pilot is empty. A side fires with the pilots in its seats, its kills
 //! are theirs, and its losses are the hulls they fly. A side with nobody in
-//! a battle isn't in it: its hulls there neither fire nor are shot at.
+//! a battle isn't in it: its hulls there neither fire nor are shot at. A
+//! site only changes hands in a battle, whether or not anyone's there to
+//! hold it.
 //!
 //! A realm's pilots go to its fights by its hulls there (`Galaxy::allot`),
 //! then to any with a seat still open. In a system, a side's pilots, its
@@ -134,7 +136,8 @@ impl Galaxy {
     /// sides in it, its attackers and then its holder.
     pub(crate) fn fights(&self, s: usize) -> Vec<(usize, Vec<usize>)> {
         let mut at: BTreeMap<usize, Vec<usize>> = BTreeMap::new();
-        for f in (0..SIDES).filter(|&f| self.fighting(s, f)) {
+        let present = self.present(s);
+        for f in (0..SIDES).filter(|&f| present[f]) {
             for t in self.targets(s, f) {
                 at.entry(t).or_default().push(f);
             }
@@ -168,16 +171,19 @@ impl Galaxy {
         self.fronts.clear();
         let mut at: BTreeMap<u32, Vec<Front>> = BTreeMap::new();
         for s in 0..self.systems.len() {
-            if !(0..SIDES).any(|f| self.fighting(s, f)) {
+            let mut fights = self.fights(s);
+            if fights.is_empty() {
                 continue;
             }
-            let mut fights = self.fights(s);
             if let Some(b) = played.filter(|b| b.system == s) {
                 fights.retain(|x| Some(x.0) != b.site);
             }
             for f in 0..SIDES {
                 let r = self.systems[s].realms[f];
-                if r == NONE || !self.fighting(s, f) {
+                if r == NONE
+                    || self.systems[s].hulls[f] == 0
+                    || !fights.iter().any(|x| x.1.contains(&f))
+                {
                     continue;
                 }
                 let (mercs, crewed) = self.crewed(s, f);
@@ -615,28 +621,33 @@ mod tests {
     #[test]
     fn kills_and_losses_are_the_crews() {
         let mut g = Galaxy::warmed_hired(7);
-        g.step();
         let (mut scrapped, mut lost) = (0, 0);
-        for s in 0..g.systems.len() {
-            for (t, sides) in g.fights(s) {
-                let crews = g.crews_at(s, t);
-                let o = g.sim(s, t, &sides);
-                for &(id, p, ..) in &o.scrap {
-                    scrapped += 1;
-                    assert!(crews.iter().any(|c| c.mercs.contains(&(id, p))));
-                }
-                for f in 0..SIDES {
-                    let all = o.lost[f].0 + o.lost[f].1.iter().map(|x| x.1).sum::<u32>();
-                    lost += all;
-                    if crews[f].seats() == 0 {
-                        assert_eq!(all, 0, "nobody there to lose one");
+        for _ in 0..60 {
+            if scrapped > 0 && lost > 0 {
+                break;
+            }
+            g.step();
+            for s in 0..g.systems.len() {
+                for (t, sides) in g.fights(s) {
+                    let crews = g.crews_at(s, t);
+                    let o = g.sim(s, t, &sides);
+                    for &(id, p, ..) in &o.scrap {
+                        scrapped += 1;
+                        assert!(crews.iter().any(|c| c.mercs.contains(&(id, p))));
                     }
-                    for &(id, n) in &o.lost[f].1 {
-                        let c = &g.companies[g.company(id).unwrap()];
-                        let k = c.contract.unwrap();
-                        assert!(n <= k.field && k.target as usize == s);
-                        let realm = g.systems[s].hulls[f] - g.crewed(s, f).0;
-                        assert!(crews[f].of(id) > 0 || o.lost[f].0 >= realm);
+                    for f in 0..SIDES {
+                        let all = o.lost[f].0 + o.lost[f].1.iter().map(|x| x.1).sum::<u32>();
+                        lost += all;
+                        if crews[f].seats() == 0 {
+                            assert_eq!(all, 0, "nobody there to lose one");
+                        }
+                        for &(id, n) in &o.lost[f].1 {
+                            let c = &g.companies[g.company(id).unwrap()];
+                            let k = c.contract.unwrap();
+                            assert!(n <= k.field && k.target as usize == s);
+                            let realm = g.systems[s].hulls[f] - g.crewed(s, f).0;
+                            assert!(crews[f].of(id) > 0 || o.lost[f].0 >= realm);
+                        }
                     }
                 }
             }

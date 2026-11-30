@@ -1110,7 +1110,7 @@ impl Galaxy {
             *spare -= more;
         };
         let short = self.seats_in(true);
-        let (k, seats, blitz) = (self.rules.kill, self.rules.seats, self.rules.blitz as f32);
+        let (k, seats) = (self.rules.kill, self.rules.seats);
         let (mut paid, mut length) = (0.0f32, 0.0f32);
         {
             let (mut ho, mut hm, mut he, mut spare) = (own, 0.0, he, spare0);
@@ -1139,19 +1139,7 @@ impl Galaxy {
                 if hm >= 1.0 {
                     paid += 1.0;
                 }
-                // A side left alone walks into what's unguarded.
-                // (or nobody's come yet)
-                if he < 1.0 || hf < 1.0 {
-                    let n = if hf >= 1.0 {
-                        blitz.min(theirs)
-                    } else if he >= 1.0 {
-                        -blitz.min(mine)
-                    } else {
-                        0.0
-                    };
-                    mine += n;
-                    theirs -= n;
-                } else {
+                if he >= 1.0 || hf >= 1.0 {
                     // Seats in every battle there: at theirs it goes for, and
                     // its own they do.
                     let fought = if gens >= 1.0 {
@@ -1172,7 +1160,11 @@ impl Galaxy {
                     } else {
                         fought
                     };
-                    let n = (fought + mine).max(1.0);
+                    // Nobody here, it goes for nothing; nobody else, its own
+                    // aren't gone for.
+                    let fought = if hf >= 1.0 { fought } else { 0.0 };
+                    let under = if he >= 1.0 { mine } else { 0.0 };
+                    let n = (fought + under).max(1.0);
                     // Whole pilots, dealt to whole battles: its crews and its
                     // own alike, a seat closed in each battle under an
                     // enemy's shield. A side with nobody in one isn't in it.
@@ -1222,18 +1214,17 @@ impl Galaxy {
                     // what they don't shield, a seat short), and its own.
                     // (each worked out only if there's a battle for it)
                     // (one with nobody in it stays its holder's)
-                    let open = (mine > 0.0 || gens < 1.0).then(|| fight(seats));
+                    let open = (under > 0.0 || gens < 1.0).then(|| fight(seats));
                     let (held, kill_h, dead_h) = match open {
-                        Some((won, k, d, empty)) if mine > 0.0 => (won + empty, k, d),
+                        Some((won, k, d, empty)) if under > 0.0 => (won + empty, k, d),
                         _ => (1.0, 0.0, 0.0),
                     };
                     let (at, kill_a, dead_a, _) = match open {
                         Some(x) if gens < 1.0 => x,
                         _ => fight(short),
                     };
-                    let mine_then = mine;
                     let won = (at * fought).min(theirs);
-                    let lost = ((1.0 - held) * mine).min(mine);
+                    let lost = ((1.0 - held) * under).min(mine);
                     // (of its wins, as many generators as of its battles)
                     let spread = if chooses && gens >= 1.0 {
                         (gens / fought).min(1.0)
@@ -1244,11 +1235,11 @@ impl Galaxy {
                     mine += won - lost;
                     theirs += lost - won;
                     // The mercs lose their share.
-                    let dead = dead_a * fought + dead_h * mine_then;
-                    let left = 1.0 - (dead / hf).min(1.0);
+                    let dead = dead_a * fought + dead_h * under;
+                    let left = 1.0 - (dead / hf.max(1e-3)).min(1.0);
                     ho *= left;
                     hm *= left;
-                    he = (he - kill_a * fought - kill_h * mine_then).max(0.0);
+                    he = (he - kill_a * fought - kill_h * under).max(0.0);
                 }
                 // A raid goes on till it has everything (or all but).
                 if raid && theirs < 0.3 {

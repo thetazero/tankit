@@ -221,7 +221,6 @@ fn tweak(rules: &mut Rules) {
             "sense" => rules.sense = x,
             "kill_share" => rules.kill_share = x,
             "merc_term" => rules.merc_term = x as u32,
-            "blitz" => rules.blitz = x as u32,
             "kill" => rules.kill = x,
             _ => println!("no rule {name}"),
         }
