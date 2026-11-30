@@ -27,6 +27,9 @@ pub struct Crew {
     pub realm: u32,
     /// Mercs: (`Company::id`, `Pilot::id`).
     pub mercs: Vec<(u32, u32)>,
+    /// The realm's pilots standing by, in no seat anywhere: they take over
+    /// from mercs whose company is out of hulls.
+    pub reserve: u32,
 }
 
 impl Crew {
@@ -168,6 +171,7 @@ impl Galaxy {
     /// are in it already.
     pub(crate) fn allot(&mut self, played: Option<&battle::Battle>) {
         self.allotted.clear();
+        self.reserves.clear();
         self.fronts.clear();
         let mut at: BTreeMap<u32, Vec<Front>> = BTreeMap::new();
         for s in 0..self.systems.len() {
@@ -203,12 +207,21 @@ impl Galaxy {
             if let Some(b) = played {
                 for (team, &f) in b.sides.iter().enumerate() {
                     if self.systems[b.system].realms[f] == r {
-                        pilots = pilots.saturating_sub(b.crews[team].realm);
+                        pilots = pilots.saturating_sub(b.crews[team].realm + b.crews[team].reserve);
                     }
                 }
             }
-            for (x, n) in fights.iter().zip(send_out(pilots, &fights)) {
-                self.allotted.insert((x.s, x.f), n);
+            let sent = send_out(pilots, &fights);
+            // Those with no seat stand by where there are mercs to take over from.
+            let spare = pilots - sent.iter().sum::<u32>();
+            let slots: Vec<(u32, u32)> = fights
+                .iter()
+                .zip(&sent)
+                .map(|(x, n)| (x.mercs, x.mercs.min(x.seats).min(x.own - n)))
+                .collect();
+            for ((x, n), by) in fights.iter().zip(&sent).zip(share_out(spare, &slots)) {
+                self.allotted.insert((x.s, x.f), *n);
+                self.reserves.insert((x.s, x.f), by);
             }
             self.fronts.insert(r, fights);
         }
@@ -267,7 +280,11 @@ impl Galaxy {
     fn unsent(&self, r: u32) -> u32 {
         let sent: u32 = self.fronts.get(&r).map_or(0, |x| {
             x.iter()
-                .filter_map(|x| self.allotted.get(&(x.s, x.f)))
+                .flat_map(|x| {
+                    let at = (x.s, x.f);
+                    [self.allotted.get(&at), self.reserves.get(&at)]
+                })
+                .flatten()
                 .sum()
         });
         self.realms[r as usize].pilots.saturating_sub(sent)
@@ -371,6 +388,16 @@ impl Galaxy {
                     }
                 }
             }
+            // And those standing by, to the battles with mercs in them.
+            let slots: Vec<(u32, u32)> = battles
+                .iter()
+                .map(|b| out[&b.0][f].mercs.len() as u32)
+                .map(|n| (n, n))
+                .collect();
+            let by = self.reserves.get(&(s, f)).copied().unwrap_or(0);
+            for (b, n) in battles.iter().zip(share_out(by, &slots)) {
+                out.get_mut(&b.0).expect("a battle")[f].reserve = n;
+            }
         }
         out
     }
@@ -427,21 +454,11 @@ impl Galaxy {
         armor_factor(self.crew_level(s, f, crew))
     }
 
-    /// Of side `f`'s `lost` hulls in a battle in system `s`, each company's
-    /// (`Company::id`, hulls): each hull lost was some pilot's, in their
-    /// company's hull while it has any. The rest are the realm's.
-    pub(crate) fn crew_lost(
-        &mut self,
-        s: usize,
-        f: usize,
-        lost: u32,
-        crew: &Crew,
-    ) -> Vec<(u32, u32)> {
-        let mut ids: Vec<u32> = crew.mercs.iter().map(|m| m.0).collect();
-        ids.sort_unstable();
-        ids.dedup();
+    /// Side `f`'s hulls in system `s`: each company's (`Company::id`, hulls),
+    /// and the realm's.
+    fn hulls_of(&self, s: usize, f: usize) -> (Vec<(u32, u32)>, u32) {
         let mut hulls = self.systems[s].hulls[f];
-        let mut fields: Vec<(u32, u32)> = Vec::new();
+        let mut fields = Vec::new();
         for c in &self.companies {
             if let Some(k) = c.contract
                 && k.target as usize == s
@@ -452,10 +469,63 @@ impl Galaxy {
                 fields.push((c.id, n));
             }
         }
-        // (`hulls`: the realm's, now)
+        (fields, hulls)
+    }
+
+    /// A crew as it is with the hulls there are now: a tank is a pilot in a
+    /// hull, a merc's in their company's. A merc whose company has none for
+    /// them is done, and one of the realm's standing by takes the seat, if
+    /// any is.
+    pub(crate) fn mount(&self, s: usize, f: usize, crew: &mut Crew) {
+        let (fields, realm) = self.hulls_of(s, f);
+        for (id, n) in fields {
+            while crew.of(id) as u32 > n {
+                let i = crew.mercs.iter().rposition(|m| m.0 == id).expect("theirs");
+                crew.mercs.remove(i);
+                if crew.reserve > 0 {
+                    crew.reserve -= 1;
+                    crew.realm += 1;
+                }
+            }
+        }
+        crew.realm = crew.realm.min(realm);
+        crew.reserve = crew.reserve.min(realm - crew.realm);
+    }
+
+    /// The hulls a crew has to fly.
+    pub(crate) fn flyable(&self, s: usize, f: usize, crew: &Crew) -> u32 {
+        let (fields, realm) = self.hulls_of(s, f);
+        let mercs: u32 = fields
+            .iter()
+            .filter(|x| crew.of(x.0) > 0)
+            .map(|x| x.1)
+            .sum();
+        mercs
+            + if crew.realm + crew.reserve > 0 {
+                realm
+            } else {
+                0
+            }
+    }
+
+    /// The hulls side `f` loses in a battle in system `s`, of `lost` it'd
+    /// lose with hulls enough: the realm's, and each company's
+    /// (`Company::id`, hulls). Each is some pilot's: a merc's company's, and
+    /// when it's out, the realm's, if it has pilots standing by to take over.
+    pub(crate) fn crew_lost(
+        &mut self,
+        s: usize,
+        f: usize,
+        lost: u32,
+        crew: &Crew,
+    ) -> (u32, Vec<(u32, u32)>) {
+        let mut ids: Vec<u32> = crew.mercs.iter().map(|m| m.0).collect();
+        ids.sort_unstable();
+        ids.dedup();
+        let (fields, realm) = self.hulls_of(s, f);
         let (mut left, mut seats) = (lost, crew.seats() as u32);
+        let (mut by, mut over) = (crew.reserve, 0);
         let mut out: Vec<(u32, u32)> = Vec::new();
-        let mut theirs = 0;
         for id in ids {
             let n = crew.of(id) as u32;
             let field = fields.iter().find(|x| x.0 == id).map_or(0, |x| x.1);
@@ -464,25 +534,18 @@ impl Galaxy {
                 .binomial(left, (n as f32 / seats.max(1) as f32).min(1.0));
             seats -= n;
             left -= roll;
-            out.push((id, roll.min(field)));
-            theirs += roll.min(field);
-        }
-        // More than the realm has here: the rest off the companies'.
-        let mut over = lost.saturating_sub(theirs).saturating_sub(hulls);
-        for (id, field) in fields {
-            if over == 0 {
-                break;
+            let theirs = roll.min(field);
+            if theirs > 0 {
+                out.push((id, theirs));
             }
-            let have = out.iter().find(|x| x.0 == id).map_or(0, |x| x.1);
-            let more = over.min(field - have);
-            over -= more;
-            match out.iter_mut().find(|x| x.0 == id) {
-                Some(x) => x.1 += more,
-                None => out.push((id, more)),
+            // As many of its seats as there's somebody to take over.
+            if roll > theirs {
+                let took = by.min(n);
+                by -= took;
+                over += (roll - theirs) * took / n;
             }
         }
-        out.retain(|x| x.1 > 0);
-        out
+        ((left + over).min(realm), out)
     }
 }
 

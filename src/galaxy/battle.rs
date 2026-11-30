@@ -245,6 +245,7 @@ pub(super) fn begin(g: &Galaxy, m: &mut Match, mut b: Battle) -> Battle {
         let you = b.you(team);
         b.crews[team].fit(seats.saturating_sub(you));
         m.close_seats(team, seats - b.crews[team].seats() - you);
+        m.set_reserve(team, b.crews[team].reserve);
     }
     m.set_allocation(&b.allocation);
     for team in 0..b.sides.len() {

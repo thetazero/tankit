@@ -499,6 +499,8 @@ pub struct Galaxy {
     /// Scratch: each realm's pilots sent to each of its fights, by (system,
     /// side) (`Galaxy::allot`).
     allotted: std::collections::HashMap<(usize, usize), u32>,
+    /// Scratch: and those standing by there.
+    reserves: std::collections::HashMap<(usize, usize), u32>,
     /// Scratch: each realm's fights.
     fronts: std::collections::HashMap<u32, Vec<roster::Front>>,
     /// What one more hull in each system has lately been worth to its holder,
@@ -759,6 +761,7 @@ impl Galaxy {
             fleets: Vec::new(),
             dealt: None,
             allotted: Default::default(),
+            reserves: Default::default(),
             fronts: Default::default(),
             hull_worth: vec![0.01; count],
             hull_use: vec![0.0; count],
@@ -1431,7 +1434,10 @@ impl Galaxy {
     /// Hulls nobody flies aren't in it, to fire or be shot at.
     fn sim(&mut self, s: usize, t: usize, sides: &[usize]) -> battle::Outcome {
         let hulls = self.systems[s].hulls;
-        let crews = self.crews_at(s, t);
+        let mut crews = self.crews_at(s, t);
+        for f in 0..SIDES {
+            self.mount(s, f, &mut crews[f]);
+        }
         let &holder = sides.last().expect("a battle has a holder");
         let sides: Vec<usize> = sides
             .iter()
@@ -1450,11 +1456,13 @@ impl Galaxy {
         }
         let by = self.clash(s, &fire, &sides, &crews);
         let mut kills = [0u32; SIDES];
-        let mut left = hulls;
+        let mut left = [0; SIDES];
         for &f in &sides {
             let x: f32 = by[f].iter().sum();
             let lost = self.rng.binomial(hulls[f], (x / hulls[f] as f32).min(1.0));
-            left[f] -= lost;
+            let (realm, mercs) = self.crew_lost(s, f, lost, &crews[f]);
+            let lost = realm + mercs.iter().map(|m| m.1).sum::<u32>();
+            left[f] = self.flyable(s, f, &crews[f]) - lost;
             // Whose kills they are.
             let mut theirs = [0u32; SIDES];
             let (mut n, mut rest) = (lost, x);
@@ -1469,9 +1477,7 @@ impl Galaxy {
             }
             let scrap = self.credit(s, f, &theirs, &crews);
             o.scrap.extend(scrap);
-            let mercs = self.crew_lost(s, f, lost, &crews[f]);
-            let theirs: u32 = mercs.iter().map(|m| m.1).sum();
-            o.lost[f] = (lost - theirs, mercs);
+            o.lost[f] = (realm, mercs);
         }
         // (the holder first: it's its, if that's even)
         let mut best: Option<(usize, u32)> = None;
