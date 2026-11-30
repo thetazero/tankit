@@ -1117,6 +1117,7 @@ impl Galaxy {
             let (mut late, mut seen) = (late, 0.0f32);
             let (mut mine, mut theirs, mut gens) = (mine0, theirs0, gens0);
             for i in 0..self.rules.merc_term {
+                let was = (ho, hm, he, mine, theirs, gens, spare);
                 if i as f32 >= late_at {
                     ho += late;
                     late = 0.0;
@@ -1168,15 +1169,20 @@ impl Galaxy {
                     // Whole pilots, dealt to whole battles: its crews and its
                     // own alike, a seat closed in each battle under an
                     // enemy's shield. A side with nobody in one isn't in it.
-                    let battles = n.round().max(1.0) as u32;
-                    let (crews, own_fire) = (hm.min(crew).floor(), ho.min(flown).floor());
+                    let battles = ((n + 0.5) as u32).max(1);
+                    // (whole: `floor` is a call)
+                    let (crews, own_fire) =
+                        (hm.min(crew) as u32 as f32, ho.min(flown) as u32 as f32);
                     let able = (crews + own_fire).max(1.0);
                     let gun = (crews * kit + own_fire) * pf / able;
-                    let foes = he.min(crew_e).floor() as u32;
+                    let foes = he.min(crew_e) as u32;
                     let them = super::roster::per_battle(foes, battles, seats as u32);
                     // Battle by battle: the chance it wins one, the hulls each
                     // side loses in it, and the chance nobody's in it.
                     let fight = |seats: f32| {
+                        if foes == 0 && crews + own_fire < 1.0 {
+                            return (0.0, 0.0, 0.0, 1.0);
+                        }
                         let us = super::roster::per_battle(
                             (crews + own_fire) as u32,
                             battles,
@@ -1221,7 +1227,8 @@ impl Galaxy {
                     };
                     let (at, kill_a, dead_a, _) = match open {
                         Some(x) if gens < 1.0 => x,
-                        _ => fight(short),
+                        _ if fought > 0.0 => fight(short),
+                        _ => (0.0, 0.0, 0.0, 0.0),
                     };
                     let won = (at * fought).min(theirs);
                     let lost = ((1.0 - held) * under).min(mine);
@@ -1262,6 +1269,29 @@ impl Galaxy {
                     }
                 {
                     hm = 0.0;
+                }
+                // Nothing changing, and nothing to come: the rest are the same.
+                let same = |a: f32, b: f32| (a - b).abs() < 1e-3;
+                let now = (ho, hm, he, mine, theirs, gens, spare);
+                if late == 0.0
+                    && i as f32 >= merc_at
+                    && (seen > rescue || rescue.is_infinite() || spare < MIN_SEND as f32)
+                    && same(was.0, now.0)
+                    && same(was.1, now.1)
+                    && same(was.2, now.2)
+                    && same(was.3, now.3)
+                    && same(was.4, now.4)
+                    && same(was.5, now.5)
+                    && same(was.6, now.6)
+                {
+                    let rest = self.rules.merc_term.saturating_sub(i + 1) as f32;
+                    if he >= 1.0 && ho + hm >= 1.0 {
+                        length += rest;
+                    }
+                    if hm >= 1.0 {
+                        paid += rest;
+                    }
+                    break;
                 }
             }
             let share = if defend {

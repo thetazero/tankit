@@ -102,7 +102,7 @@ pub type Crews = BTreeMap<usize, [Crew; SIDES]>;
 fn share_out(have: u32, slots: &[(u32, u32)]) -> Vec<u32> {
     let total: u64 = slots.iter().map(|s| s.0 as u64).sum();
     let mut out = vec![0u32; slots.len()];
-    if total == 0 {
+    if total == 0 || have == 0 {
         return out;
     }
     let part = |i: usize| have as u64 * slots[i].0 as u64;
@@ -110,7 +110,7 @@ fn share_out(have: u32, slots: &[(u32, u32)]) -> Vec<u32> {
         out[i] = (part(i) / total) as u32;
     }
     let mut order: Vec<usize> = (0..slots.len()).collect();
-    order.sort_by_key(|&i| (std::cmp::Reverse(part(i) % total), i));
+    order.sort_unstable_by_key(|&i| (std::cmp::Reverse(part(i) % total), i));
     let short = have - out.iter().sum::<u32>();
     for &i in order.iter().take(short as usize) {
         out[i] += 1;
@@ -140,7 +140,9 @@ impl Galaxy {
     pub(crate) fn fights(&self, s: usize) -> Vec<(usize, Vec<usize>)> {
         let mut at: BTreeMap<usize, Vec<usize>> = BTreeMap::new();
         let present = self.present(s);
-        for f in (0..SIDES).filter(|&f| present[f]) {
+        let held = self.systems[s].held;
+        let foreign = |f: usize| (0..SIDES).any(|g| g != f && held[g] > 0);
+        for f in (0..SIDES).filter(|&f| present[f] && foreign(f)) {
             for t in self.targets(s, f) {
                 at.entry(t).or_default().push(f);
             }
@@ -238,6 +240,9 @@ impl Galaxy {
         own: u32,
         besides: &[(u32, u32)],
     ) -> u32 {
+        if self.realms[r as usize].pilots == 0 || own == 0 {
+            return 0;
+        }
         let (a, b) = self.systems[s].sites;
         let seats = (b - a) * self.rules.seats as u32;
         let known = self.fronts.get(&r).map_or(&[][..], |x| &x[..]);
