@@ -503,6 +503,8 @@ pub struct Galaxy {
     /// Scratch: each realm's pilots sent to each of its fights, by (system,
     /// side) (`Galaxy::allot`).
     allotted: std::collections::HashMap<(usize, usize), u32>,
+    /// Scratch: each realm's fights.
+    fronts: std::collections::HashMap<u32, Vec<roster::Front>>,
     /// What one more hull in each system has lately been worth to its holder,
     /// and its best use this tick (scratch).
     pub(crate) hull_worth: Vec<f32>,
@@ -574,8 +576,6 @@ pub struct Galaxy {
     pub(crate) rng: Rng,
     /// Scratch: the sites fought over this tick (see `Galaxy::win`).
     assaulted: Vec<bool>,
-    /// Scratch: each realm's hulls in this tick's fights.
-    war_hulls: Vec<u32>,
     /// Realms lately looking for a company at each system and finding none
     /// in range (fading): where idle companies go for work.
     pub(crate) unmet: Vec<f32>,
@@ -734,7 +734,6 @@ impl Galaxy {
             moves: vec![[Moves::default(); SIDES]; systems.len()],
             merc_moves: vec![[Moves::default(); SIDES]; systems.len()],
             assaulted: Vec::new(),
-            war_hulls: Vec::new(),
             unmet: vec![0.0; systems.len()],
             systems,
             sites,
@@ -764,6 +763,7 @@ impl Galaxy {
             fleets: Vec::new(),
             dealt: None,
             allotted: Default::default(),
+            fronts: Default::default(),
             hull_worth: vec![0.01; count],
             hull_use: vec![0.0; count],
             incoming: Default::default(),
@@ -915,7 +915,6 @@ impl Galaxy {
     pub(crate) fn refresh(&mut self) {
         self.keep_books();
         self.find_borders();
-        self.count_war();
         self.allot(None);
     }
 
@@ -986,7 +985,6 @@ impl Galaxy {
         self.update_supply();
         self.send();
         // As things stand now: what realms pick to fight over, as shown, goes by it.
-        self.count_war();
         self.allot(None);
         settled
     }
@@ -1289,24 +1287,10 @@ impl Galaxy {
         std::array::from_fn(|f| self.crew_fire(s, f, &crews[f]))
     }
 
-    /// How many of side `f`'s hulls in system `s` fire: no more than it has
-    /// pilots for, and no more than its battles have seats.
-    pub fn firing(&self, s: usize, f: usize) -> f32 {
-        let battles = self.battles_in(s)[f];
-        self.able(s, f)
-            .min(self.rules.seats * battles.max(1) as f32)
-    }
-
-    /// Side `f`'s pilots with hulls in system `s`, its realm's and its mercs':
-    /// they share its seats, all alike.
-    pub fn able(&self, s: usize, f: usize) -> f32 {
-        let (mercs, crewed) = self.crewed(s, f);
-        let own = self.systems[s].hulls[f] - mercs;
-        let realm = match self.systems[s].realms[f] {
-            NONE => own as f32,
-            r => self.pilots_for(r, own as f32).min(own as f32),
-        };
-        realm + crewed as f32
+    /// How many of side `f`'s pilots in system `s` have a seat.
+    pub fn firing(&self, s: usize, f: usize) -> u32 {
+        let seats = self.rules.seats as u32 * self.battles_in(s)[f].max(1);
+        self.pilots_at(s, f).min(seats)
     }
 
     /// Side `f`'s merc hulls in system `s`, and how many of them their
@@ -1330,7 +1314,6 @@ impl Galaxy {
     /// Count each realm's hulls at war, so `firing` can split its pilots
     /// between its fights.
     fn share_pilots(&mut self) {
-        self.count_war();
         for realm in &mut self.realms {
             realm.fronts = 0;
             realm.seats_now = 0.0;
@@ -1351,20 +1334,6 @@ impl Galaxy {
                 }
             }
         }
-    }
-
-    /// Count each realm's hulls at war (what its pilots are split by).
-    fn count_war(&mut self) {
-        let mut war = vec![0; self.realms.len()];
-        for s in 0..self.systems.len() {
-            for f in 0..SIDES {
-                let r = self.systems[s].realms[f];
-                if r != NONE && self.fighting(s, f) {
-                    war[r as usize] += self.systems[s].hulls[f] - self.crewed(s, f).0;
-                }
-            }
-        }
-        self.war_hulls = war;
     }
 
     /// A side's seats in a battle: one fewer under an enemy's shield.
@@ -1399,7 +1368,7 @@ impl Galaxy {
                 merc += levels.iter().take(n).sum::<f32>();
             }
         }
-        let own = (self.able(s, f) - crewed).max(0.0);
+        let own = (self.pilots_at(s, f) as f32 - crewed).max(0.0);
         if own + crewed <= 0.0 {
             return realm;
         }
@@ -1987,7 +1956,7 @@ impl Galaxy {
         if here == 0 && late > 0.0 && !ours {
             return;
         }
-        let pilots = self.pilots_for(r, have + late);
+        let pilots = self.would_send(r, t, f, (have + late) as u32, &[]) as f32;
         // How long what it sends would take: an attack lands all together.
         let (mut flight, mut slowest) = (0.0f32, 1u64);
         for (s, d) in self.neighbors(t) {
@@ -2026,13 +1995,13 @@ impl Galaxy {
         let all = pool as f32 * afford;
         if (here > 0 && attacked) || raided || (here == 0 && pool >= MIN_SEND) {
             let more = if here > 0 { 0.0 } else { all };
-            let p = self.pilots_for(r, have + late + more);
+            let p = self.would_send(r, t, f, (have + late + more) as u32, &[]) as f32;
             let fly = if here > 0 { 0.0 } else { cost_all * afford };
             let (now, l) = play(self, more, p);
             let now = (now - fly).max(stay);
             let length = if here > 0 { length } else { l };
             // (a hull more than those it could already bring)
-            let reserve = self.pilots_for(r, have + late + all);
+            let reserve = self.would_send(r, t, f, (have + late + all) as u32, &[]) as f32;
             let most = play(self, all, reserve).0;
             let (mut pilot, mut hull) = (0.0f32, 0.0f32);
             for n in [6.0, 18.0, 36.0] {
@@ -2069,8 +2038,12 @@ impl Galaxy {
                 if n < MIN_SEND as f32 {
                     continue;
                 }
-                let gain = play(self, n, self.pilots_for(r, have + late + n)).0
-                    - stay
+                let gain = play(
+                    self,
+                    n,
+                    self.would_send(r, t, f, (have + late + n) as u32, &[]) as f32,
+                )
+                .0 - stay
                     - cost_all * share * afford;
                 if gain > best.0 {
                     best = (gain, share * afford);
@@ -2094,7 +2067,10 @@ impl Galaxy {
         } else {
             stay + cost_all * sends
         };
-        let help = plan(with, self.pilots_for(r, have + late + with));
+        let help = plan(
+            with,
+            self.would_send(r, t, f, (have + late + with) as u32, &[]) as f32,
+        );
         let start = if fresh && with > 0.0 { slowest } else { 0 };
         if (attacked || pool >= MIN_SEND) && self.hire(t, f, r, help, start, base) && best.1 == 0.0
         {
@@ -2130,14 +2106,6 @@ impl Galaxy {
             });
             self.note_incoming(t as u32, f as u8, m, arrives);
         }
-    }
-
-    /// The pilots realm `r` would have for `own` hulls in one fight, sharing
-    /// them with its others (`Galaxy::firing`).
-    pub(crate) fn pilots_for(&self, r: u32, own: f32) -> f32 {
-        let pilots = self.realms[r as usize].pilots as f32;
-        let fights = self.war_hulls.get(r as usize).copied().unwrap_or(0) as f32;
-        pilots * own / fights.max(own).max(1.0)
     }
 }
 

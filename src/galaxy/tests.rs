@@ -1040,9 +1040,11 @@ fn pilots_cap_fire_not_losses() {
     let r = g.systems[s].realms[owner] as usize;
     g.realms[r].pilots = 5;
     g.share_pilots();
-    assert_eq!(g.firing(s, owner), 5.0);
-    let battles = g.battles_in(s)[other].max(1) as f32;
-    assert_eq!(g.firing(s, other), g.rules.seats * battles);
+    g.allot(None);
+    assert_eq!(g.firing(s, owner), 5);
+    let battles = g.battles_in(s)[other].max(1);
+    // (a seat short in each: they're under shields)
+    assert_eq!(g.firing(s, other), 5 * battles);
     g.battles(None);
     assert!(
         100 - g.systems[s].hulls[owner] > 5,

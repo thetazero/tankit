@@ -177,14 +177,17 @@ impl Galaxy {
         let pilots = realm.pilots as f32;
         let rival = realm.rival;
         // What's spoken for: its fights now, and those it's flying to.
-        let (mut flying, mut out) = (0u32, 0.0f32);
+        let (mut coming, mut out) = (Vec::<(u32, u32)>::new(), 0.0f32);
         let mut seen: Vec<u32> = Vec::new();
         for x in self.fleets.iter().filter(|x| x.realm == r) {
             if self.systems[x.to as usize].held[f] == 0 {
-                flying += x.hulls;
-                if !seen.contains(&x.to) {
+                let seats = self.seats_at(x.to as usize, f);
+                if let Some(k) = seen.iter().position(|&t| t == x.to) {
+                    coming[k].0 += x.hulls;
+                } else {
                     seen.push(x.to);
-                    out += self.seats_at(x.to as usize, f) as f32;
+                    coming.push((x.hulls, seats));
+                    out += seats as f32;
                 }
             }
         }
@@ -197,7 +200,6 @@ impl Galaxy {
         if idle < self.rules.seats || fund <= 0.0 {
             return (None, Vec::new());
         }
-        let war = self.war_hulls.get(r as usize).copied().unwrap_or(0) as f32 + flying as f32;
         let mut near: Vec<usize> = Vec::new();
         for &s in self.territory(r as usize) {
             if self.border[s as usize] && self.spare[s as usize][f] > 0 {
@@ -258,7 +260,7 @@ impl Galaxy {
                     break;
                 }
                 let own = size as f32;
-                let flown = (pilots * own / (war + own)).min(own);
+                let flown = self.would_send(r, t, f, size, &coming) as f32;
                 let fc = self.forecast(
                     &scene,
                     &Plan {
@@ -351,10 +353,11 @@ impl Galaxy {
     /// have to fly its hulls. A garrison nobody flies is no defense.
     pub(crate) fn soft(&self, s: usize) -> f32 {
         let sys = &self.systems[s];
-        let pilots: f32 = (0..super::PEOPLES)
+        let pilots: u32 = (0..super::PEOPLES)
             .filter(|&g| sys.hulls[g] > 0 && sys.realms[g] != NONE)
-            .map(|g| self.pilots_for(sys.realms[g], sys.hulls[g] as f32))
+            .map(|g| self.would_send(sys.realms[g], s, g, sys.hulls[g], &[]))
             .sum();
+        let pilots = pilots as f32;
         GUARD / (GUARD + pilots)
     }
 }
@@ -433,16 +436,16 @@ impl Galaxy {
         }
         // Both sides' pilots, guns and armor, the enemies as one.
         let gear = self.gear(s, f);
-        let (hulls, pilots) = (sys.hulls[f] as f32, self.able(s, f));
+        let (hulls, pilots) = (sys.hulls[f] as f32, self.pilots_at(s, f));
         let (guns, plate) = (
             crate::economy::damage_factor(gear),
             crate::economy::armor_factor(gear),
         );
-        let (mut foes, mut their_hulls) = (0.0f32, 0.0f32);
+        let (mut foes, mut their_hulls) = (0u32, 0.0f32);
         let (mut their_guns, mut their_plate) = (0.0f32, 0.0f32);
         for g in (0..SIDES).filter(|&g| g != f && sys.hulls[g] > 0) {
             let (h, gear) = (sys.hulls[g] as f32, self.gear(s, g));
-            foes += self.able(s, g);
+            foes += self.pilots_at(s, g);
             their_hulls += h;
             their_guns += h * crate::economy::damage_factor(gear);
             their_plate += h * crate::economy::armor_factor(gear);
@@ -470,13 +473,32 @@ impl Galaxy {
         let (full, short) = (self.seats_in(false), self.seats_in(true));
         // The chance it wins a battle, of `n`, with so many seats each.
         let chance = |n: f32, ours: f32, theirs: f32| {
-            let kills = kill * (pilots / n).min(ours) * guns / their_plate.max(0.1);
-            let dead = kill * (foes / n).min(theirs) * their_guns / plate;
-            // (halfway through the tick's battles)
-            super::odds(
-                (kills, hulls - dead * (n / 2.0).max(1.0)),
-                (dead, their_hulls - kills * (n / 2.0).max(1.0)),
-            )
+            let (a, b) = (
+                super::roster::per_battle(pilots, n as u32, ours as u32),
+                super::roster::per_battle(foes, n as u32, theirs as u32),
+            );
+            let mut won = 0.0;
+            for (x, p) in a {
+                for (y, q) in b {
+                    won += p
+                        * q
+                        * match (x, y) {
+                            _ if p * q <= 0.0 => 0.0,
+                            (0, _) => 0.0,
+                            (_, 0) => 1.0,
+                            _ => {
+                                let kills = kill * x as f32 * guns / their_plate.max(0.1);
+                                let dead = kill * y as f32 * their_guns / plate;
+                                // (halfway through the tick's battles)
+                                super::odds(
+                                    (kills, hulls - dead * (n / 2.0).max(1.0)),
+                                    (dead, their_hulls - kills * (n / 2.0).max(1.0)),
+                                )
+                            }
+                        };
+                }
+            }
+            won
         };
         let mut best = (f32::MIN, 1);
         let mut open = 0.0;

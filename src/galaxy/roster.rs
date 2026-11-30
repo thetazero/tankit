@@ -62,6 +62,33 @@ impl Crew {
     }
 }
 
+/// One of a realm's fights: where, for which side, its own hulls there, its
+/// mercs' pilots, and its side's seats.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Front {
+    s: usize,
+    f: usize,
+    own: u32,
+    mercs: u32,
+    seats: u32,
+}
+
+/// How many of `pilots` go to each of `fronts`.
+fn send_out(pilots: u32, fronts: &[Front]) -> Vec<u32> {
+    let all: u64 = fronts.iter().map(|x| x.own as u64).sum();
+    let slots: Vec<(u32, u32)> = fronts
+        .iter()
+        .map(|x| {
+            let due = (pilots as u64 * x.own as u64).div_ceil(all.max(1)) as u32;
+            let most = realm_seats(due.min(x.own), x.mercs, x.seats);
+            // (all that'd find a seat, if the mercs leave any)
+            let most = most.max(x.seats.saturating_sub(x.mercs));
+            (x.own, most.min(x.own))
+        })
+        .collect();
+    share_out(pilots, &slots)
+}
+
 /// Each site fought over, and each side's crew there.
 pub type Crews = BTreeMap<usize, [Crew; SIDES]>;
 
@@ -138,8 +165,8 @@ impl Galaxy {
     /// are in it already.
     pub(crate) fn allot(&mut self, played: Option<&battle::Battle>) {
         self.allotted.clear();
-        // Each realm's fights: (system, side, its hulls, mercs, seats).
-        let mut at: BTreeMap<u32, Vec<(usize, usize, u32, u32, u32)>> = BTreeMap::new();
+        self.fronts.clear();
+        let mut at: BTreeMap<u32, Vec<Front>> = BTreeMap::new();
         for s in 0..self.systems.len() {
             if !(0..SIDES).any(|f| self.fighting(s, f)) {
                 continue;
@@ -156,7 +183,13 @@ impl Galaxy {
                 let (mercs, crewed) = self.crewed(s, f);
                 let own = self.systems[s].hulls[f] - mercs;
                 let seats = self.seats_open(s, f, &fights);
-                at.entry(r).or_default().push((s, f, own, crewed, seats));
+                at.entry(r).or_default().push(Front {
+                    s,
+                    f,
+                    own,
+                    mercs: crewed,
+                    seats,
+                });
             }
         }
         for (r, fights) in at {
@@ -168,19 +201,70 @@ impl Galaxy {
                     }
                 }
             }
-            let all: u64 = fights.iter().map(|x| x.2 as u64).sum();
-            let slots: Vec<(u32, u32)> = fights
-                .iter()
-                .map(|&(_, _, own, mercs, seats)| {
-                    let due = (pilots as u64 * own as u64).div_ceil(all.max(1)) as u32;
-                    let due = due.min(own);
-                    (own, realm_seats(due, mercs, seats).min(own))
-                })
-                .collect();
-            for (&(s, f, ..), n) in fights.iter().zip(share_out(pilots, &slots)) {
-                self.allotted.insert((s, f), n);
+            for (x, n) in fights.iter().zip(send_out(pilots, &fights)) {
+                self.allotted.insert((x.s, x.f), n);
             }
+            self.fronts.insert(r, fights);
         }
+    }
+
+    /// The pilots realm `r` would send to system `s` for side `f`, with `own`
+    /// hulls of its own there, and fights to come besides (hulls, seats):
+    /// as `allot` would.
+    pub(crate) fn would_send(
+        &self,
+        r: u32,
+        s: usize,
+        f: usize,
+        own: u32,
+        besides: &[(u32, u32)],
+    ) -> u32 {
+        let (a, b) = self.systems[s].sites;
+        let seats = (b - a) * self.rules.seats as u32;
+        let known = self.fronts.get(&r).map_or(&[][..], |x| &x[..]);
+        let mut fronts: Vec<Front> = known
+            .iter()
+            .copied()
+            .filter(|x| (x.s, x.f) != (s, f))
+            .collect();
+        let front = |s, own, seats| Front {
+            s,
+            f,
+            own,
+            mercs: 0,
+            seats,
+        };
+        fronts.extend(
+            besides
+                .iter()
+                .map(|&(own, seats)| front(usize::MAX, own, seats)),
+        );
+        fronts.push(front(s, own, seats));
+        let sent = send_out(self.realms[r as usize].pilots, &fronts);
+        sent.last().copied().unwrap_or(0)
+    }
+
+    /// Side `f`'s pilots in system `s`, its realm's and its mercs': those
+    /// sent there this tick, or that would be.
+    pub(crate) fn pilots_at(&self, s: usize, f: usize) -> u32 {
+        let (mercs, crewed) = self.crewed(s, f);
+        let own = self.systems[s].hulls[f] - mercs;
+        crewed
+            + match (self.systems[s].realms[f], self.allotted.get(&(s, f))) {
+                (NONE, _) => own,
+                (r, Some(&n)) => n.min(own).min(self.realms[r as usize].pilots),
+                (r, None) => self.would_send(r, s, f, own, &[]),
+            }
+    }
+
+    /// Realm `r`'s pilots sent nowhere this tick.
+    fn unsent(&self, r: u32) -> u32 {
+        let sent: u32 = self.fronts.get(&r).map_or(0, |x| {
+            x.iter()
+                .filter_map(|x| self.allotted.get(&(x.s, x.f)))
+                .sum()
+        });
+        self.realms[r as usize].pilots.saturating_sub(sent)
     }
 
     /// Each side's crew in each of `fights` in system `s`. Whoever's in the
@@ -232,12 +316,8 @@ impl Galaxy {
                     let most = self.realms[r as usize].pilots;
                     match self.allotted.get(&(s, f)) {
                         Some(&n) => n.min(most),
-                        // (not a fight as the tick's pilots were sent)
-                        None => realm_seats(
-                            (self.pilots_for(r, own as f32) as u32).min(own),
-                            mercs,
-                            seats,
-                        ),
+                        // (not one of the tick's fights: whoever's in none)
+                        None => realm_seats(self.unsent(r).min(own), mercs, seats),
                     }
                 }
             };
@@ -415,6 +495,18 @@ fn realm_seats(pilots: u32, mercs: u32, seats: u32) -> u32 {
         .min(seats)
 }
 
+/// How `pilots` are dealt to `n` battles of `seats` each: (pilots in it, the
+/// share of the battles with so many).
+pub(crate) fn per_battle(pilots: u32, n: u32, seats: u32) -> [(u32, f32); 2] {
+    let n = n.max(1);
+    let more = (pilots % n) as f32 / n as f32;
+    let least = pilots / n;
+    [
+        (least.min(seats), 1.0 - more),
+        ((least + 1).min(seats), more),
+    ]
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -516,5 +608,46 @@ mod tests {
             n += 1;
         }
         assert!(n > 0, "no battles to play");
+    }
+
+    /// Kills are the crew's and nobody else's, and losses come off the
+    /// companies flying, never past their hulls.
+    #[test]
+    fn kills_and_losses_are_the_crews() {
+        let mut g = Galaxy::warmed_hired(7);
+        g.step();
+        let (mut scrapped, mut lost) = (0, 0);
+        for s in 0..g.systems.len() {
+            for (t, sides) in g.fights(s) {
+                let crews = g.crews_at(s, t);
+                let o = g.sim(s, t, &sides);
+                for &(id, p, ..) in &o.scrap {
+                    scrapped += 1;
+                    assert!(crews.iter().any(|c| c.mercs.contains(&(id, p))));
+                }
+                for f in 0..SIDES {
+                    let all = o.lost[f].0 + o.lost[f].1.iter().map(|x| x.1).sum::<u32>();
+                    lost += all;
+                    if crews[f].seats() == 0 {
+                        assert_eq!(all, 0, "nobody there to lose one");
+                    }
+                    for &(id, n) in &o.lost[f].1 {
+                        let c = &g.companies[g.company(id).unwrap()];
+                        let k = c.contract.unwrap();
+                        assert!(n <= k.field && k.target as usize == s);
+                        let realm = g.systems[s].hulls[f] - g.crewed(s, f).0;
+                        assert!(crews[f].of(id) > 0 || o.lost[f].0 >= realm);
+                    }
+                }
+            }
+        }
+        assert!(scrapped > 0 && lost > 0, "{scrapped} {lost}");
+    }
+
+    #[test]
+    fn pilots_are_dealt_whole_to_battles() {
+        assert_eq!(per_battle(1, 10, 6), [(0, 0.9), (1, 0.1)]);
+        assert_eq!(per_battle(100, 2, 6)[0], (6, 1.0));
+        assert_eq!(per_battle(0, 3, 6), [(0, 1.0), (1, 0.0)]);
     }
 }
