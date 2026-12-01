@@ -1070,19 +1070,16 @@ fn a_won_raid_shows_the_world_as_the_raiders() {
         });
         let owners = g.owners();
         g.clear_moves();
-        // It takes the first world, all of it, and the vaults are empty (or not).
+        // It takes every site (or only one, and is spent).
         for i in g
             .site_range(s)
-            .filter(|&i| g.sites[i].planet == 0)
+            .take(if won { usize::MAX } else { 1 })
             .collect::<Vec<_>>()
         {
             let was = g.sites[i].owner as usize;
             g.systems[s].held[was] -= 1;
             g.systems[s].held[f] += 1;
             g.sites[i].owner = f as u8;
-        }
-        for v in &mut g.vaults {
-            v.crystals = if won { 0.0 } else { 50.0 };
         }
         g.mercs();
         assert!(g.site_range(s).all(|i| g.sites[i].owner as usize != f));
@@ -1095,10 +1092,10 @@ fn a_won_raid_shows_the_world_as_the_raiders() {
         }
         for t in [t.at(60.0), card] {
             for x in &t.sites {
-                assert_eq!(x.owner == f, won && x.planet == 0);
+                assert_eq!(x.owner == f, won);
             }
         }
-        let taken = t.theater.sites.iter().filter(|x| x.planet == 0).count();
+        let taken = t.theater.sites.len();
         assert_eq!(t.flips.len(), if won { taken } else { 0 });
     }
 }
