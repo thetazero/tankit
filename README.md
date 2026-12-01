@@ -61,6 +61,7 @@ always move through menus and the garage.
 | Tab | scoreboard |
 | G | garage |
 | 1 / 2 | quick-cycle the hull / turret for the next respawn |
+| Delete | self-destruct: blow up your own tank |
 | Esc | pause; on from the debrief once the round is over |
 | Enter | on from the debrief once the round is over |
 

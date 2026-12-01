@@ -1246,6 +1246,7 @@ impl App {
                 Action::Garage,
                 Action::NextHull,
                 Action::NextTurret,
+                Action::SelfDestruct,
                 Action::CameraReset,
                 Action::Map,
             ],
@@ -1273,6 +1274,9 @@ impl App {
                 if self.showroom.is_none() && self.game.phase == Phase::Over =>
             {
                 self.back_to_missions();
+            }
+            _ if action == Some(Action::SelfDestruct) && self.showroom.is_none() => {
+                self.game.self_destruct();
             }
             _ if action == Some(Action::CameraReset) => self.cam_homing = true,
             _ if action == Some(Action::Map) => self.hud.map_up = !self.hud.map_up,
