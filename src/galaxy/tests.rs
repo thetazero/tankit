@@ -569,6 +569,7 @@ fn defenders_hire() {
 #[test]
 fn realms_hire_on_credit() {
     let mut g = small_war();
+    g.rules.spendthrift = true;
     for _ in 0..150 {
         g.step();
         for c in &g.companies {
