@@ -345,7 +345,8 @@ struct SavedRealm {
     /// What it pays each.
     #[serde(default)]
     wage: f32,
-    /// Its arm: 2 for smart, 3 for one after what its people want, else
+    /// Its arm: 2 for smart, 3 for one after what its people want, 4 for
+    /// shrewd, else
     /// plain (0 hired no mercs, once). Saves from
     /// before arms have none: half their realms become smart ones.
     #[serde(default)]
@@ -594,6 +595,7 @@ impl Galaxy {
                 arm: match r.arm {
                     Some(2) => Arm::Smart,
                     Some(3) => Arm::Wants,
+                    Some(4) => Arm::Shrewd,
                     Some(_) => Arm::Plain,
                     None => Arm::draw(r.faction as usize, &mut Rng::new(0xA_2B ^ i as u64)),
                 },

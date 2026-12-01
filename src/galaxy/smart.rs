@@ -42,15 +42,53 @@ const WANTS_PAYROLL: f32 = 0.35;
 /// ... and the ticks it spreads its savings over, to pay for more.
 const RUNWAY: f32 = 80.0;
 
+pub(crate) fn knob(name: &str, d: f32) -> f32 {
+    use std::sync::{Mutex, OnceLock};
+    static K: OnceLock<Mutex<std::collections::HashMap<String, f32>>> = OnceLock::new();
+    let m = K.get_or_init(|| Mutex::new(std::env::var("KNOBS").unwrap_or_default().split(',').filter_map(|x| x.split_once('=')).map(|(a, b)| (a.to_string(), b.parse().unwrap())).collect()));
+    m.lock().unwrap().get(name).copied().unwrap_or(d)
+}
+
+/// Why realms didn't attack (temporary): looks, no pilots, no crystal, no
+/// target near, none it'd win, none worth it, launched.
+pub(crate) static WHY: [std::sync::atomic::AtomicU64; 7] = [const { std::sync::atomic::AtomicU64::new(0) }; 7];
+fn why(arm: Arm, i: usize) {
+    if arm == Arm::Shrewd {
+        WHY[i].fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    }
+}
+
 impl Realm {
+    /// The share of its crystal income it puts into research.
+    pub(crate) fn study(&self, rules: &Rules) -> f32 {
+        if self.arm != Arm::Shrewd {
+            return rules.research;
+        }
+        let Some(step) = crate::economy::upgrade_cost(self.tier) else {
+            return 0.0;
+        };
+        let fixed = knob("fixed", -1.0);
+        if fixed >= 0.0 {
+            return fixed;
+        }
+        let price = rules.research_price * self.systems.max(1) as f32 * step as f32
+            / crate::economy::upgrade_cost(0).unwrap_or(1) as f32;
+        // What a step adds to its pilots' fire and armor, as more of them.
+        let power = |t| crate::economy::damage_factor(t) * crate::economy::armor_factor(t);
+        let gain = power(self.tier + 1) / power(self.tier) - 1.0;
+        let back = gain * self.income.max(0.0) * knob("look", 400.0) / price.max(1e-6);
+        (knob("slope", 0.3) * back).clamp(knob("lo", 0.02), knob("hi", 0.5))
+    }
+
     /// The pilots a smart realm can keep paying.
     pub(crate) fn crew_budget(&self, rules: &Rules) -> u32 {
-        let net = self.income.max(0.0) * (1.0 - rules.research);
+        let net = self.income.max(0.0) * (1.0 - self.study(rules));
         let payroll = match self.arm {
+            Arm::Shrewd => knob("payroll", PAYROLL),
             Arm::Wants => WANTS_PAYROLL,
             _ => PAYROLL,
         };
-        ((payroll * net + self.crystals.max(0.0) / RUNWAY) / self.pay(rules)) as u32
+        ((payroll * net + self.crystals.max(0.0) / if self.arm == Arm::Shrewd { knob("runway", RUNWAY) } else { RUNWAY }) / self.pay(rules)) as u32
     }
 
     /// A smart realm takes pilots on toward its budget, those out of work
@@ -116,7 +154,7 @@ impl Galaxy {
         if !self.realms[r as usize].arm.plans() {
             return self.worth_over(t, f, own, hold);
         }
-        let ticks = hold.max(if own { 0.0 } else { HORIZON });
+        let ticks = hold.max(if own { 0.0 } else if self.realms[r as usize].arm == Arm::Shrewd { knob("horizon", HORIZON) } else { HORIZON });
         self.worth_over(t, f, own, ticks)
     }
 
@@ -124,7 +162,9 @@ impl Galaxy {
     /// in crystal: what it'd gain with it, held a while. It pays that much
     /// more to attack for it, and it's drawn to it.
     pub(crate) fn wanted(&self, r: u32, t: usize) -> f32 {
-        if self.realms[r as usize].arm != Arm::Wants {
+        let arm = self.realms[r as usize].arm;
+        let uth = self.realms[r as usize].faction as usize == crate::faction::Faction::Uthenn.index();
+        if arm != Arm::Wants && !(arm == Arm::Shrewd && uth && knob("cubes", 0.0) > 0.0) {
             return 0.0;
         }
         // Cubes: those there, and those it'd make.
@@ -154,7 +194,7 @@ impl Galaxy {
             if !realm.arm.plans()
                 || realm.faction as usize != f
                 || realm.systems == 0
-                || (realm.arm != Arm::Wants && !(self.tick + r as u64).is_multiple_of(3))
+                || (!(realm.arm == Arm::Wants || realm.arm == Arm::Shrewd && knob("every", 0.0) > 0.0) && !(self.tick + r as u64).is_multiple_of(3))
             {
                 continue;
             }
@@ -194,9 +234,16 @@ impl Galaxy {
         let idle = pilots - realm.seats_now - out;
         let keep = match realm.arm {
             Arm::Wants => WANTS_KEEP_BY,
+            Arm::Shrewd => knob("keepby", KEEP_BY),
             _ => KEEP_BY,
         };
         let fund = realm.crystals - keep * pilots * realm.pay(&self.rules);
+        why(realm.arm, 0);
+        if idle < self.rules.seats {
+            why(realm.arm, 1);
+        } else if fund <= 0.0 {
+            why(realm.arm, 2);
+        }
         if idle < self.rules.seats || fund <= 0.0 {
             return (None, Vec::new());
         }
@@ -210,6 +257,7 @@ impl Galaxy {
         near.dedup();
         let seat = self.systems[realm.seat as usize].pos;
         let mut best: Option<Attack> = None;
+        let (mut any, mut sure) = (false, false);
         let mut rich: Vec<(f32, usize)> = Vec::new();
         for t in near {
             let sys = &self.systems[t];
@@ -230,6 +278,7 @@ impl Galaxy {
             if sys.pos.distance(seat) > self.rules.reach {
                 prize *= 0.5;
             }
+            any = true;
             rich.push((
                 prize * 1e4 / (1e4 + sys.hulls.iter().sum::<u32>() as f32),
                 t,
@@ -269,9 +318,10 @@ impl Galaxy {
                         ..Default::default()
                     },
                 );
-                if fc.share < SURE {
+                if fc.share < if realm.arm == Arm::Shrewd { knob("sure", SURE) } else { SURE } {
                     continue;
                 }
+                sure = true;
                 let score = prize * fc.share - cost - fc.lost * realm.hull_worth;
                 // It sticks to a neighbor once it's begun on it.
                 let score = if rival != NONE && self.holder(t) == rival {
@@ -295,6 +345,7 @@ impl Galaxy {
                 }
             }
         }
+        why(realm.arm, if best.is_some() { 6 } else if !any { 3 } else if !sure { 4 } else { 5 });
         rich.sort_by(|a, b| b.0.total_cmp(&a.0));
         rich.truncate(2);
         (best, rich.into_iter().map(|x| x.1).collect())

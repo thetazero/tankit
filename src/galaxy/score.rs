@@ -8,8 +8,8 @@ use super::realm::{Arm, NONE};
 use super::{Galaxy, PEOPLES, REGION, Rules, SYSTEMS};
 use crate::faction::Faction;
 
-/// Turns that hand round two arms, or three, as often to everyone.
-const TURNS: usize = 6;
+/// Turns that hand round three arms, or four, as often to everyone.
+const TURNS: usize = 12;
 const ARMS: usize = Arm::ALL.len();
 
 /// What side `f`'s people want.
@@ -151,7 +151,8 @@ pub fn run(ticks: u64, seeds: &[u64], quick: bool) {
             let mut g = Galaxy::with_size(seed, SYSTEMS, REGION, Rules::default());
             for r in &mut g.realms {
                 let arms = Arm::of(r.faction as usize);
-                r.arm = arms[(r.arm as usize + turn) % arms.len()];
+                let at = arms.iter().position(|&a| a == r.arm).unwrap_or(0);
+                r.arm = arms[(at + turn) % arms.len()];
             }
             add(&mut began, &tally(&g), runs);
             while g.tick < ticks {

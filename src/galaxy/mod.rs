@@ -1096,7 +1096,7 @@ impl Galaxy {
                         let v = self.vault_at[s] as usize + site.planet as usize;
                         if self.vaults[v].side as usize == f {
                             crystals[r as usize] += c;
-                            mined[v] += c * (1.0 - self.rules.research);
+                            mined[v] += c * (1.0 - self.realms[r as usize].study(&self.rules));
                         }
                     }
                     // A foundry always works, and hulls cost nothing.
@@ -1122,7 +1122,7 @@ impl Galaxy {
             let realm = &mut self.realms[r];
             // Some of it goes to research (#438): a step at a time, at a
             // price by how much there is to refit.
-            let study = self.rules.research * c.max(0.0);
+            let study = realm.study(&self.rules) * c.max(0.0);
             realm.research += study;
             let c = c - study;
             if let Some(step) = crate::economy::upgrade_cost(realm.tier) {

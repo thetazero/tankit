@@ -5,11 +5,13 @@
 use super::realm::Arm;
 use super::{Galaxy, REGION, Rules, SIDES, SYSTEMS};
 
+const ARMS: usize = Arm::ALL.len();
+
 /// Of the Uthenn's, the share of systems, of cubes controlled, and of the
 /// tungsten held, each arm's realms have, %; and the cubes all told.
-fn uthenn(g: &Galaxy) -> [[f64; 3]; 4] {
+fn uthenn(g: &Galaxy) -> [[f64; ARMS]; 4] {
     let f = crate::faction::Faction::Uthenn.index();
-    let mut out = [[0.0; 3]; 4];
+    let mut out = [[0.0; ARMS]; 4];
     for (s, sys) in g.systems.iter().enumerate() {
         let r = sys.realms[f];
         if r == super::realm::NONE {
@@ -38,8 +40,8 @@ fn uthenn(g: &Galaxy) -> [[f64; 3]; 4] {
 }
 
 /// The share of systems each arm's realms hold, %.
-fn holdings(g: &Galaxy) -> [f64; 3] {
-    let mut held = [0.0; 3];
+fn holdings(g: &Galaxy) -> [f64; ARMS] {
+    let mut held = [0.0; ARMS];
     for (_, r) in g.living() {
         held[r.arm as usize] += r.systems as f64;
     }
@@ -435,12 +437,12 @@ pub fn replay(seeds: &[u64]) {
 }
 
 pub fn run(ticks: u64, seeds: &[u64], arms: bool) {
-    let mut moved: Vec<[f64; 3]> = Vec::new();
-    let mut theirs: Vec<[[f64; 3]; 4]> = Vec::new();
+    let mut moved: Vec<[f64; ARMS]> = Vec::new();
+    let mut theirs: Vec<[[f64; ARMS]; 4]> = Vec::new();
     for &seed in seeds {
         let turns = if arms { Arm::ALL.len() } else { 1 };
-        let mut sum = [0.0; 3];
-        let mut cubes = [[0.0; 3]; 4];
+        let mut sum = [0.0; ARMS];
+        let mut cubes = [[0.0; ARMS]; 4];
         for turn in 0..turns {
             let mut rules = Rules::default();
             tweak(&mut rules);
@@ -453,7 +455,8 @@ pub fn run(ticks: u64, seeds: &[u64], arms: bool) {
             // which evens out then.
             for r in &mut g.realms {
                 let arms = Arm::of(r.faction as usize);
-                r.arm = arms[(r.arm as usize + turn) % arms.len()];
+                let at = arms.iter().position(|&a| a == r.arm).unwrap_or(0);
+                r.arm = arms[(at + turn) % arms.len()];
             }
             // `WARM=ticks`: no realm's smart till the war's that old.
             let warm = std::env::var("WARM")
@@ -508,10 +511,12 @@ pub fn run(ticks: u64, seeds: &[u64], arms: bool) {
                     (last, was, at) = (g.books, g.destroyed, g.tick);
                 }
             }
+            let why: Vec<u64> = super::smart::WHY.iter().map(|x| x.swap(0, std::sync::atomic::Ordering::Relaxed)).collect();
+            println!("  WHY looks/no pilots/no crystal/no target/none it'd win/none worth it/launched {why:?}");
             let end = holdings(&g);
             let ended = uthenn(&g);
             for k in 0..4 {
-                for a in 0..3 {
+                for a in 0..ARMS {
                     cubes[k][a] += ended[k][a] / turns as f64;
                 }
             }
@@ -529,12 +534,12 @@ pub fn run(ticks: u64, seeds: &[u64], arms: bool) {
                 ended[2],
                 began[2]
             );
-            for a in 0..3 {
+            for a in 0..ARMS {
                 sum[a] += (end[a] - start[a]) / turns as f64;
             }
             println!(
                 "  arms {:+.2?} points; {:.1} ms a tick",
-                [0, 1, 2].map(|a| end[a] - start[a]),
+                std::array::from_fn::<_, ARMS, _>(|a| end[a] - start[a]),
                 t0.elapsed().as_secs_f64() * 1e3 / g.tick as f64
             );
         }

@@ -44,17 +44,20 @@ pub enum Arm {
     /// Plans it, after what its people want (the Uthenn's only, so far:
     /// tungsten cubes).
     Wants,
+    /// Plans it, and weighs what each step of research is worth to it: the
+    /// share of its income that goes there varies (see `smart`).
+    Shrewd,
 }
 
 impl Arm {
-    pub const ALL: [Arm; 3] = [Arm::Plain, Arm::Smart, Arm::Wants];
+    pub const ALL: [Arm; 4] = [Arm::Plain, Arm::Smart, Arm::Wants, Arm::Shrewd];
 
     /// The arms of side `f`'s realms.
     pub fn of(f: usize) -> &'static [Arm] {
         if f == Faction::Uthenn.index() {
             &Arm::ALL
         } else {
-            &Arm::ALL[..2]
+            &[Arm::Plain, Arm::Smart, Arm::Shrewd]
         }
     }
 
@@ -68,6 +71,7 @@ impl Arm {
             Arm::Plain => "plain",
             Arm::Smart => "smart",
             Arm::Wants => "wants",
+            Arm::Shrewd => "shrewd",
         }
     }
 
