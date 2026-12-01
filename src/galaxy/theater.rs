@@ -130,7 +130,7 @@ pub struct Job {
 /// How a contract ended (#414).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Outcome {
-    /// Succeeded: the system was taken, or (on a defense) the attack was repelled, or (plundering) its vaults emptied.
+    /// Succeeded: every site of the system was taken (plundering too), or (on a defense) the attack was repelled.
     Won,
     /// Failed a defense: the world was lost.
     Fell,

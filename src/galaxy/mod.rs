@@ -14,7 +14,13 @@
 //! next one and delivers it done; a battle's losses are whole hulls, rolled (each of a
 //! side's hulls there with the chance its expected losses give it), the
 //! mercs' among them by their share. A side with a hull in a system is in
-//! the fight there: a battle goes on to the last hull, mercs' included.
+//! the fight there: a side fights to its last hull, mercs' included.
+//!
+//! **Winning a system** (#735), war or raid: it's the side's that last held
+//! all its sites (`Galaxy::home`), till another takes every one. Then the
+//! battle's won, and the hulls, crystal and all else its old side had there
+//! are forfeit (`Galaxy::conquer`): they're on the ground. Invaders' hulls
+//! are in orbit, so holding every site beats none of them: they fight on.
 //!
 //! **Realms, not factions, are the actors** (#315; see `realm`). A faction
 //! is a people; what fights is a realm, a ruler holding a handful of systems
@@ -69,7 +75,8 @@
 //!    don't see till it lands.
 //! 5. *Companies* that aren't working for anyone raid rich, weakly held
 //!    worlds for themselves, as a side of their own (`RAID`, one company to a
-//!    system). They take the vaults and go, and give the sites back.
+//!    system). They take every site, and what's in the vaults, and go, and give the
+//!    sites back.
 //!
 //! A step runs ticks until somewhere is at war: the player is posted to a
 //! battle, so quiet ticks pass unseen.
@@ -145,7 +152,7 @@ const MIN_SEND: u32 = 200;
 /// Most quiet ticks a step skips looking for the next war.
 const QUIET_SKIP: usize = 1000;
 /// A system counts as at war when two sides each have a hull in it: a
-/// battle goes on to a side's last hull, mercs' included.
+/// side fights to its last hull, mercs' included.
 pub const AT_WAR: u32 = 1;
 /// Seats an attacker fights short while the defender has a shield generator
 /// up on the planet it's fighting for (#426): in a played battle, that many
@@ -417,6 +424,11 @@ pub struct System {
 }
 
 impl System {
+    /// Side `f` holds every site in the system.
+    pub fn all_held(&self, f: usize) -> bool {
+        self.held[f] as u32 == self.sites.1 - self.sites.0
+    }
+
     /// The side holding most of the system's sites.
     pub fn owner(&self) -> usize {
         (0..SIDES).max_by_key(|&f| self.held[f]).unwrap_or(0)
@@ -485,6 +497,8 @@ pub struct Galaxy {
     /// When each system last changed hands, and the chance a tick that one
     /// lately taken, or one on a border, does (fading averages).
     pub(crate) taken_at: Vec<u64>,
+    /// Whose each system is: the side that last held all its sites.
+    pub(crate) home: Vec<u8>,
     /// The tick each system was last fought over.
     pub(crate) fought_at: Vec<u64>,
     pub(crate) lose_new: f32,
@@ -754,6 +768,7 @@ impl Galaxy {
             owed_you: Vec::new(),
             pool: Vec::new(),
             taken_at: vec![0; count],
+            home: Vec::new(),
             fought_at: vec![0; count],
             lose_new: 0.01,
             lose_old: 0.003,
@@ -816,6 +831,7 @@ impl Galaxy {
                 });
             }
         }
+        g.home = g.homes();
         g.form_realms();
         g.fill_vaults();
         (g.splits, g.merges) = (0, 0);
@@ -1410,6 +1426,7 @@ impl Galaxy {
                 let o = self.sim(s, t, &sides);
                 self.fight(s, &o);
             }
+            self.conquer(s);
         }
         self.dealt = None;
         // Nobody fought over them: repaired.
@@ -1714,6 +1731,56 @@ impl Galaxy {
         }
         let planet = self.sites[i].planet;
         self.loot(s, planet, w);
+    }
+
+    /// If a side now holds every site of system `s`, and it was another's,
+    /// it's won the battle there (#735), in a war or a raid alike. All the
+    /// side whose it was has there is forfeit: its hulls (its mercs' too) and
+    /// those it's building are lost, and its vaults are the winner's.
+    /// (Cubes stay with their planets.)
+    pub(crate) fn conquer(&mut self, s: usize) {
+        let old = self.home[s] as usize;
+        let Some(w) = (0..SIDES).find(|&f| self.systems[s].all_held(f)) else {
+            return;
+        };
+        if w == old {
+            return;
+        }
+        self.home[s] = w as u8;
+        let mercs: Vec<(u32, u32)> = self
+            .companies
+            .iter()
+            .filter_map(|c| {
+                let k = c.contract?;
+                (k.target as usize == s && k.side as usize == old && k.field > 0)
+                    .then_some((c.id, k.field))
+            })
+            .collect();
+        let hulls = self.systems[s].hulls[old];
+        let hired: u32 = mercs.iter().map(|m| m.1).sum();
+        self.lose(s, old, hulls.saturating_sub(hired), &mercs);
+        self.systems[s].building[old] = 0.0;
+        for planet in 0..self.systems[s].planets {
+            self.loot(s, planet, w);
+        }
+    }
+
+    /// Whose each system is, going by its sites as they stand: the side
+    /// holding them all, else whoever's the most of its vaults are.
+    pub(crate) fn homes(&self) -> Vec<u8> {
+        (0..self.systems.len())
+            .map(|s| {
+                let sys = &self.systems[s];
+                if let Some(f) = (0..PEOPLES).find(|&f| sys.all_held(f)) {
+                    return f as u8;
+                }
+                let vaults = |f: usize| {
+                    let of = self.vaults_of(s).iter();
+                    of.filter(|v| v.side as usize == f).count()
+                };
+                (0..PEOPLES).max_by_key(|&f| vaults(f)).unwrap_or(0) as u8
+            })
+            .collect()
     }
 
     /// System `s` changed hands: the sooner worlds do, the less one's worth.
