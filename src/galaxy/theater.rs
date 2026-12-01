@@ -59,6 +59,8 @@ pub struct Theater {
     /// Each side's hulls here (and how many of them are mercs' own), and sites held.
     pub hulls: [u32; SIDES],
     pub mercs: [u32; SIDES],
+    /// Each side's pilots here, its realm's and its mercs' (`Galaxy::pilots_at`).
+    pub pilots: [u32; SIDES],
     pub held: [u8; SIDES],
     /// Each side's gear tier here (#438): its realm's, in upgrade steps.
     pub tiers: [u8; SIDES],
@@ -1413,6 +1415,7 @@ impl Galaxy {
                 }
                 std::array::from_fn(|f| mercs[f].min(sys.hulls[f]))
             },
+            pilots: std::array::from_fn(|g| self.pilots_at(s, g)),
             held: sys.held,
             tiers: std::array::from_fn(|g| self.tier_at(s, g)),
             sites,
