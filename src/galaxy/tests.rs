@@ -838,6 +838,11 @@ fn galaxy_kills_teach_merc_pilots() {
         let r = g.systems[s].realms[e];
         g.realms[r as usize].tier = 20;
     }
+    // (and somebody to fly their hulls)
+    let r = g.systems[s].realms[e];
+    if r != super::realm::NONE {
+        g.realms[r as usize].pilots = 1000;
+    }
     let before: f32 = g.companies[c]
         .pilots
         .iter()
@@ -1040,9 +1045,11 @@ fn pilots_cap_fire_not_losses() {
     let r = g.systems[s].realms[owner] as usize;
     g.realms[r].pilots = 5;
     g.share_pilots();
-    assert_eq!(g.firing(s, owner), 5.0);
-    let battles = g.battles_in(s)[other].max(1) as f32;
-    assert_eq!(g.firing(s, other), g.rules.seats * battles);
+    g.allot(None);
+    assert_eq!(g.firing(s, owner), 5);
+    let battles = g.battles_in(s)[other].max(1);
+    // (a seat short in each: they're under shields)
+    assert_eq!(g.firing(s, other), 5 * battles);
     g.battles(None);
     assert!(
         100 - g.systems[s].hulls[owner] > 5,
@@ -1184,40 +1191,51 @@ fn fleets_take_time_and_land() {
     assert!(g.flight(1.0) == 1 && g.flight(g.rules.ftl_speed * 2.5) == 3);
 }
 
-/// A pilot fights one battle a tick: a side's fire's split between the
-/// battles it's in, so all of them together are no more than its one.
+/// Hulls with nobody to fly them aren't in the battle, to fire or be shot
+/// at: whoever fields a tank wins it.
 #[test]
-fn a_pilot_fights_one_battle_a_tick() {
-    let mut g = small_war();
-    for _ in 0..40 {
-        g.step();
-    }
+fn nobody_flying_is_nobody_fighting() {
+    let mut g = Galaxy::with_size(1, 50, Vec2::splat(20.0), Rules::default());
+    let s = 0;
+    let owner = g.systems[s].owner();
+    let other = (owner + 1) % super::PEOPLES;
+    crewed(&mut g);
+    g.systems[s].hulls = [0; SIDES];
+    g.systems[s].hulls[owner] = 30_000;
+    g.systems[s].hulls[other] = 100;
+    let r = g.systems[s].realms[owner] as usize;
+    g.realms[r].pilots = 0;
     g.share_pilots();
-    let mut many = 0;
-    for s in 0..g.systems.len() {
-        let n = g.battles_in(s);
-        let open = g.open_fire(s);
-        for f in 0..SIDES {
-            many += (n[f] > 1) as u32;
-            let targets = g.targets(s, f);
-            let whole: f32 = (g.systems[s].sites.0 as usize..g.systems[s].sites.1 as usize)
-                .filter(|&t| {
-                    let attacked =
-                        (0..SIDES).any(|e| g.fighting(s, e) && g.targets(s, e).contains(&t));
-                    attacked
-                        && (g.sites[t].owner as usize == f
-                            || (g.fighting(s, f) && targets.contains(&t)))
-                })
-                .map(|t| g.fire(s, t)[f])
-                .sum();
-            assert!(
-                whole <= open[f] * 1.001 + 1e-3,
-                "system {s} side {f}: {whole} of {}",
-                open[f]
-            );
-        }
+    g.allot(None);
+    let held = g.systems[s].held[other];
+    assert!(!g.targets(s, other).is_empty());
+    assert!(!g.commits(s, other).is_empty(), "a battle, all the same");
+    g.battles(None);
+    assert!(g.systems[s].held[other] > held);
+    assert_eq!(g.systems[s].hulls[owner], 30_000);
+    assert_eq!(g.systems[s].hulls[other], 100);
+}
+
+/// A site only changes hands in a battle, and winning one takes a pilot: a
+/// world with nobody to hold it is taken by somebody, or it isn't.
+#[test]
+fn empty_worlds_take_pilots_too() {
+    for pilots in [0, 10_000] {
+        let mut g = Galaxy::with_size(1, 50, Vec2::splat(20.0), Rules::default());
+        let s = 0;
+        let owner = g.systems[s].owner();
+        let other = (owner + 1) % super::PEOPLES;
+        crewed(&mut g);
+        g.systems[s].hulls = [0; SIDES];
+        g.systems[s].hulls[other] = 30_000;
+        let r = g.systems[s].realms[other] as usize;
+        g.realms[r].pilots = pilots;
+        let held = g.systems[s].held[other];
+        assert!(!g.commits(s, other).is_empty());
+        g.battles(None);
+        assert_eq!(g.systems[s].held[other] > held, pilots > 0);
+        assert_eq!(g.systems[s].hulls[other], 30_000);
     }
-    assert!(many > 0, "nobody in more than one battle");
 }
 
 /// Planets have 0 to 3 outposts, one or two mostly, which make nothing (#547).

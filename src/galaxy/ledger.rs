@@ -207,13 +207,27 @@ impl Setup {
             })
             .collect();
         let predicted = match (b.site, holder) {
-            (Some(t), Some(h)) => {
+            (Some(_), Some(h)) => {
                 let mut order: Vec<usize> = b.sides.iter().copied().filter(|&f| f != h).collect();
                 let fighting = b.sides.contains(&h);
                 if fighting {
                     order.push(h);
                 }
-                let mut p = g.predict(s, t, &order);
+                let mut crews: [super::roster::Crew; super::SIDES] = Default::default();
+                for (team, &f) in b.sides.iter().enumerate() {
+                    crews[f] = b.crews[team].clone();
+                    // (you, as one more of its pilots)
+                    if team == 0
+                        && let Some(id) = b.crew
+                        && let Some(p) = g.company(id).and_then(|c| {
+                            let mut free = g.companies[c].pilots.iter().map(|p| (id, p.id));
+                            free.find(|p| !crews[f].mercs.contains(p))
+                        })
+                    {
+                        crews[f].mercs.push(p);
+                    }
+                }
+                let mut p = g.predict_with(s, &order, &crews);
                 if !fighting {
                     p.iter_mut().for_each(|p| p.win = 0.0);
                 }

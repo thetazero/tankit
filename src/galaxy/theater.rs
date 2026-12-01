@@ -751,7 +751,7 @@ impl Galaxy {
 
     /// The sites side `f` is fighting for in system `s`: every enemy site there.
     pub fn front(&self, s: usize, f: usize) -> Vec<usize> {
-        if !self.fighting(s, f) {
+        if !self.present(s)[f] {
             return Vec::new();
         }
         self.site_range(s)
@@ -762,20 +762,8 @@ impl Galaxy {
     /// The battles side `f` commits to in system `s` this tick: its own
     /// attacks, and the defense of each of its sites an enemy attacks.
     pub fn commits(&self, s: usize, f: usize) -> Vec<usize> {
-        if !self.fighting(s, f) {
-            return Vec::new();
-        }
-        let present = self.present(s);
-        let mut out = self.targets(s, f);
-        for g in (0..SIDES).filter(|&g| present[g] && self.hostile(f, g) && self.fighting(s, g)) {
-            for t in self.targets(s, g) {
-                if self.sites[t].owner as usize == f && !out.contains(&t) {
-                    out.push(t);
-                }
-            }
-        }
-        out.sort();
-        out
+        let fights = self.fights(s).into_iter();
+        fights.filter(|x| x.1.contains(&f)).map(|x| x.0).collect()
     }
 
     /// The ships with work for you: companies on a contract with a battle
@@ -932,10 +920,6 @@ impl Galaxy {
             let fights = commits.iter().filter(|&&i| at[i - first] == e).count();
             (fights, sys.hulls[e], sys.held[e])
         })?;
-        // Nobody there to fight.
-        if sys.hulls[enemy] == 0 {
-            return None;
-        }
         let wage = match self.on_job() {
             Some((mine, _)) if mine == c => self.job.map_or(0.0, |j| j.wage),
             _ => self.wage_for_you(c),
@@ -1239,12 +1223,20 @@ impl Galaxy {
     fn site_enemies(&self, s: usize, f: usize) -> Vec<usize> {
         let sys = &self.systems[s];
         let present = self.present(s);
-        // Who attacks each site this tick.
+        // Who attacks each site this tick: whoever has pilots in it, first.
         let mut attacker: Vec<Option<usize>> = vec![None; self.site_range(s).len()];
-        for g in (0..SIDES).filter(|&g| self.fighting(s, g)) {
-            for t in self.targets(s, g) {
-                attacker[t - sys.sites.0 as usize].get_or_insert(g);
-            }
+        let fights = self.fights(s);
+        let crews = self.deal(s, &fights, None);
+        for (t, sides) in &fights {
+            let attackers = || {
+                sides
+                    .iter()
+                    .copied()
+                    .filter(|&g| g != self.sites[*t].owner as usize)
+            };
+            attacker[t - sys.sites.0 as usize] = attackers()
+                .find(|&g| crews[t][g].seats() > 0)
+                .or_else(|| attackers().next());
         }
         let strongest = (0..SIDES)
             .filter(|&g| present[g] && self.hostile(f, g))

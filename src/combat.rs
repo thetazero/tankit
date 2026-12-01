@@ -967,6 +967,9 @@ pub struct Match {
     took_seat: Vec<(u32, u32, f32)>,
     /// Seats closed for the round (`close_seats`): they stay empty.
     closed: Vec<bool>,
+    /// Each side's realm pilots standing by, to take over from mercs out of
+    /// hulls (`set_reserve`); a side left out has them without end.
+    reserve: Vec<Option<u32>>,
     /// Each side's realm's gear (`set_realm_gear`, #481): what a merc's
     /// seat comes back in once it's the realm's.
     realm_gear: Vec<Option<Levels>>,
@@ -1072,6 +1075,7 @@ impl Match {
             retired: Vec::new(),
             took_seat: Vec::new(),
             closed: Vec::new(),
+            reserve: Vec::new(),
             realm_gear: Vec::new(),
             started: false,
             you_start,
@@ -1212,11 +1216,11 @@ impl Match {
     }
 
     /// Close `n` of side `team`'s seats for the round (before it starts):
-    /// its last ones, never the player's nor its only one. They stay empty,
+    /// its last ones, never the player's. They stay empty,
     /// so it fights with fewer tanks in play at once (under a shield, #426).
     pub fn close_seats(&mut self, team: usize, n: usize) {
         self.closed.resize(self.fighters.len(), false);
-        let mut left = n.min(self.seats(team).saturating_sub(1));
+        let mut left = n;
         for i in (1..self.fighters.len()).rev() {
             if left == 0 {
                 break;
@@ -1226,6 +1230,16 @@ impl Match {
                 left -= 1;
             }
         }
+    }
+
+    /// Side `team`'s realm has `n` pilots standing by (before the round
+    /// starts): a seat whose merc's company is out of hulls is theirs, while
+    /// any are left, and then it's empty.
+    pub fn set_reserve(&mut self, team: usize, n: u32) {
+        if self.reserve.len() <= team {
+            self.reserve.resize(team + 1, None);
+        }
+        self.reserve[team] = Some(n);
     }
 
     /// Side `team`'s seats open this round: tanks it can have in play at once.
@@ -1244,10 +1258,14 @@ impl Match {
         self.hulls.as_ref().map(|h| h[team])
     }
 
-    /// Side `team` has spent its allocation: no hulls left and no tank in
-    /// play.
+    /// Side `team` can't field a tank: no tank in play, and no hulls left or
+    /// no seats to fly them.
     pub fn spent(&self, team: usize) -> bool {
-        self.hulls_left(team) == Some(0) && !self.fighters.iter().any(|f| f.team == team && f.alive)
+        // (your seat's nobody's once you're out)
+        let yours = self.crew_out && self.fighters[0].team == team && !self.is_closed(0);
+        let open = self.seats(team) - (yours && self.bots[0].is_none()) as usize;
+        (self.hulls_left(team) == Some(0) || open == 0)
+            && !self.fighters.iter().any(|f| f.team == team && f.alive)
     }
 
     /// Your company has run out of hulls with you down (#361): you're done.
@@ -3102,6 +3120,14 @@ impl Match {
             self.crew_out = true;
             return false;
         }
+        // A merc out of hulls is done; with nobody of the realm's to take
+        // over, so is the seat.
+        let done = k.is_some_and(|k| self.mercs[team][k].hulls <= self.held_for(i, k));
+        if done && self.reserve.get(team).copied().flatten() == Some(0) {
+            self.closed.resize(self.fighters.len(), false);
+            self.closed[i] = true;
+            return false;
+        }
         if !self.take_hull(team) {
             return false;
         }
@@ -3109,7 +3135,12 @@ impl Match {
             let held = self.held_for(i, k);
             match &mut self.mercs[team][k].hulls {
                 h if *h > held => *h -= 1,
-                _ => self.hand_over(i),
+                _ => {
+                    if let Some(Some(n)) = self.reserve.get_mut(team) {
+                        *n -= 1;
+                    }
+                    self.hand_over(i);
+                }
             }
         }
         true
@@ -3160,6 +3191,7 @@ impl Match {
         // merc's company's are (then the seat goes to the realm).
         let out = !f.alive
             && (self.hulls_left(f.team) == Some(0)
+                || self.is_closed(i)
                 || self
                     .seat_pool(i)
                     .is_some_and(|k| self.company_hulls(f.team, k) == 0));
@@ -6623,6 +6655,48 @@ mod tests {
         respawn(&mut m);
         assert!(m.spent(0));
         assert_eq!(summary(&m), (0, 0));
+    }
+
+    /// A merc out of hulls is done (#361): one of the realm's pilots standing
+    /// by takes the seat, and with none left, it's empty.
+    #[test]
+    fn a_merc_out_of_hulls_needs_a_pilot_to_take_over() {
+        let mut m = arena(3);
+        m.set_allocation(&[10, 10]);
+        m.set_company(1, 2, 2);
+        m.set_reserve(1, 1);
+        m.start();
+        let theirs: Vec<usize> = (0..m.fighters.len())
+            .filter(|&i| m.fighters[i].team == 1)
+            .collect();
+        assert_eq!(theirs.len(), 2);
+        for &i in &theirs {
+            destroy(&mut m, i);
+        }
+        respawn(&mut m);
+        let up = |m: &Match| theirs.iter().filter(|&&i| m.fighters[i].alive).count();
+        assert_eq!(up(&m), 1, "one to take over");
+        assert_eq!((m.seats(1), m.spent(1)), (1, false));
+        // The realm's pilot isn't a merc: they come back.
+        let i = *theirs.iter().find(|&&i| m.fighters[i].alive).unwrap();
+        destroy(&mut m, i);
+        respawn(&mut m);
+        assert_eq!(up(&m), 1);
+
+        let mut m = arena(3);
+        m.set_allocation(&[10, 10]);
+        m.set_company(1, 2, 2);
+        m.set_reserve(1, 0);
+        m.start();
+        for &i in &theirs {
+            destroy(&mut m, i);
+        }
+        respawn(&mut m);
+        assert_eq!(up(&m), 0);
+        assert!(m.spent(1), "hulls, and nobody to fly them");
+        m.step(Command::default(), false);
+        assert_eq!(m.phase, Phase::Over);
+        assert_eq!(m.leader(), Some(0));
     }
 
     /// Mercs without names are the Company's; on your side, your company's.

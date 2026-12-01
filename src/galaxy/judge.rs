@@ -65,7 +65,7 @@ fn report(g: &Galaxy, last: &super::merc::Books, was: f64, dt: f64) {
                 sides += 1;
                 seats += (g.systems[s].hulls[f] as f32)
                     .min(g.rules.seats * g.battles_in(s)[f].max(1) as f32);
-                let x = g.firing(s, f);
+                let x = g.firing(s, f) as f32;
                 filled += x;
                 merc += (g.crewed(s, f).1 as f32).min(x);
             }
@@ -221,7 +221,6 @@ fn tweak(rules: &mut Rules) {
             "sense" => rules.sense = x,
             "kill_share" => rules.kill_share = x,
             "merc_term" => rules.merc_term = x as u32,
-            "blitz" => rules.blitz = x as u32,
             "kill" => rules.kill = x,
             _ => println!("no rule {name}"),
         }

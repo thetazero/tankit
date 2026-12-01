@@ -1110,13 +1110,14 @@ impl Galaxy {
             *spare -= more;
         };
         let short = self.seats_in(true);
-        let (k, seats, blitz) = (self.rules.kill, self.rules.seats, self.rules.blitz as f32);
+        let (k, seats) = (self.rules.kill, self.rules.seats);
         let (mut paid, mut length) = (0.0f32, 0.0f32);
         {
             let (mut ho, mut hm, mut he, mut spare) = (own, 0.0, he, spare0);
             let (mut late, mut seen) = (late, 0.0f32);
             let (mut mine, mut theirs, mut gens) = (mine0, theirs0, gens0);
             for i in 0..self.rules.merc_term {
+                let was = (ho, hm, he, mine, theirs, gens, spare);
                 if i as f32 >= late_at {
                     ho += late;
                     late = 0.0;
@@ -1139,19 +1140,7 @@ impl Galaxy {
                 if hm >= 1.0 {
                     paid += 1.0;
                 }
-                // A side left alone walks into what's unguarded.
-                // (or nobody's come yet)
-                if he < 1.0 || hf < 1.0 {
-                    let n = if hf >= 1.0 {
-                        blitz.min(theirs)
-                    } else if he >= 1.0 {
-                        -blitz.min(mine)
-                    } else {
-                        0.0
-                    };
-                    mine += n;
-                    theirs -= n;
-                } else {
+                if he >= 1.0 || hf >= 1.0 {
                     // Seats in every battle there: at theirs it goes for, and
                     // its own they do.
                     let fought = if gens >= 1.0 {
@@ -1172,36 +1161,77 @@ impl Galaxy {
                     } else {
                         fought
                     };
-                    let n = (fought + mine).max(1.0);
-                    let front = seats * n;
-                    // Its crews and its own pilots share the seats, split
-                    // between the battles: a seat's closed in each under an
-                    // enemy's shield.
-                    let (crews, own_fire) = (hm.min(crew), ho.min(flown));
-                    let able = crews + own_fire;
-                    let fires = |seats: f32| {
-                        (crews * kit + own_fire) * pf * (seats * n / able.max(1.0)).min(1.0)
+                    // Nobody here, it goes for nothing; nobody else, its own
+                    // aren't gone for.
+                    let fought = if hf >= 1.0 { fought } else { 0.0 };
+                    let under = if he >= 1.0 { mine } else { 0.0 };
+                    let n = (fought + under).max(1.0);
+                    // Whole pilots, dealt to whole battles: its crews and its
+                    // own alike, a seat closed in each battle under an
+                    // enemy's shield. A side with nobody in one isn't in it.
+                    let battles = ((n + 0.5) as u32).max(1);
+                    // (whole: `floor` is a call)
+                    let (crews, own_fire) =
+                        (hm.min(crew) as u32 as f32, ho.min(flown) as u32 as f32);
+                    let able = (crews + own_fire).max(1.0);
+                    let gun = (crews * kit + own_fire) * pf / able;
+                    let foes = he.min(crew_e) as u32;
+                    let them = super::roster::per_battle(foes, battles, seats as u32);
+                    // Battle by battle: the chance it wins one, the hulls each
+                    // side loses in it, and the chance nobody's in it.
+                    let fight = |seats: f32| {
+                        if foes == 0 && crews + own_fire < 1.0 {
+                            return (0.0, 0.0, 0.0, 1.0);
+                        }
+                        let us = super::roster::per_battle(
+                            (crews + own_fire) as u32,
+                            battles,
+                            seats as u32,
+                        );
+                        let (mut won, mut killed, mut died) = (0.0, 0.0, 0.0);
+                        let mut empty = 0.0;
+                        for (x, p) in us {
+                            for (y, q) in them {
+                                let part = p * q;
+                                if part <= 0.0 {
+                                    continue;
+                                }
+                                won += part
+                                    * match (x, y) {
+                                        (0, 0) => {
+                                            empty += part;
+                                            0.0
+                                        }
+                                        (0, _) => 0.0,
+                                        (_, 0) => 1.0,
+                                        _ => {
+                                            let kills = (k * x as f32 * gun / ae).min(he);
+                                            let dead = (k * y as f32 * pe / af).min(hf);
+                                            killed += part * kills;
+                                            died += part * dead;
+                                            super::odds((kills, hf - dead), (dead, he - kills))
+                                        }
+                                    };
+                            }
+                        }
+                        (won, killed, died, empty)
                     };
-                    let ff = fires(seats);
-                    let ff_at = if gens >= 1.0 { fires(short) } else { ff };
-                    let fe = he.min(crew_e).min(front) * pe;
-                    // Battle by battle: theirs open to it (while generators
-                    // are up, those and what they don't shield, a seat short),
-                    // and its own.
-                    let chance = |ff: f32, fe: f32| {
-                        let kills = (k * ff / ae / n).min(he);
-                        let dead = (k * fe / af / n).min(hf);
-                        super::odds((kills, hf - dead), (dead, he - kills))
-                    };
+                    // Theirs open to it (while generators are up, those and
+                    // what they don't shield, a seat short), and its own.
                     // (each worked out only if there's a battle for it)
-                    let held = if mine > 0.0 || gens < 1.0 {
-                        chance(ff, fe)
-                    } else {
-                        1.0
+                    // (one with nobody in it stays its holder's)
+                    let open = (under > 0.0 || gens < 1.0).then(|| fight(seats));
+                    let (held, kill_h, dead_h) = match open {
+                        Some((won, k, d, empty)) if under > 0.0 => (won + empty, k, d),
+                        _ => (1.0, 0.0, 0.0),
                     };
-                    let at = if gens >= 1.0 { chance(ff_at, fe) } else { held };
+                    let (at, kill_a, dead_a, _) = match open {
+                        Some(x) if gens < 1.0 => x,
+                        _ if fought > 0.0 => fight(short),
+                        _ => (0.0, 0.0, 0.0, 0.0),
+                    };
                     let won = (at * fought).min(theirs);
-                    let lost = ((1.0 - held) * mine).min(mine);
+                    let lost = ((1.0 - held) * under).min(mine);
                     // (of its wins, as many generators as of its battles)
                     let spread = if chooses && gens >= 1.0 {
                         (gens / fought).min(1.0)
@@ -1211,12 +1241,12 @@ impl Galaxy {
                     gens = (gens - won * spread).max(0.0);
                     mine += won - lost;
                     theirs += lost - won;
-                    // Fire's split between the sites' battles, so it's all
-                    // told what one would do; the mercs lose their share.
-                    let left = 1.0 - (k * fe / af / hf).min(1.0);
+                    // The mercs lose their share.
+                    let dead = dead_a * fought + dead_h * under;
+                    let left = 1.0 - (dead / hf.max(1e-3)).min(1.0);
                     ho *= left;
                     hm *= left;
-                    he = (he - k * (ff_at * fought + ff * mine) / n / ae).max(0.0);
+                    he = (he - kill_a * fought - kill_h * under).max(0.0);
                 }
                 // A raid goes on till it has everything (or all but).
                 if raid && theirs < 0.3 {
@@ -1239,6 +1269,29 @@ impl Galaxy {
                     }
                 {
                     hm = 0.0;
+                }
+                // Nothing changing, and nothing to come: the rest are the same.
+                let same = |a: f32, b: f32| (a - b).abs() < 1e-3;
+                let now = (ho, hm, he, mine, theirs, gens, spare);
+                if late == 0.0
+                    && i as f32 >= merc_at
+                    && (seen > rescue || rescue.is_infinite() || spare < MIN_SEND as f32)
+                    && same(was.0, now.0)
+                    && same(was.1, now.1)
+                    && same(was.2, now.2)
+                    && same(was.3, now.3)
+                    && same(was.4, now.4)
+                    && same(was.5, now.5)
+                    && same(was.6, now.6)
+                {
+                    let rest = self.rules.merc_term.saturating_sub(i + 1) as f32;
+                    if he >= 1.0 && ho + hm >= 1.0 {
+                        length += rest;
+                    }
+                    if hm >= 1.0 {
+                        paid += rest;
+                    }
+                    break;
                 }
             }
             let share = if defend {
@@ -1311,7 +1364,7 @@ impl Galaxy {
             let (m, crewed) = self.crewed(t, g);
             let theirs = (hulls[g] - m.min(hulls[g])) as f32;
             let more = self.can_move(t, g, e, self.realms[e as usize].crystals);
-            crew_e += crewed as f32 + self.pilots_for(e, theirs + more);
+            crew_e += (crewed + self.would_send(e, t, g, (theirs + more) as u32, &[])) as f32;
             spare0 += more;
             // (they see the attack, and then they fly)
             let wait = self.rescue(t, g, e) as f32;
@@ -2044,7 +2097,7 @@ impl Galaxy {
                 let foes: u32 = (0..super::PEOPLES).map(|g| self.systems[t].hulls[g]).sum();
                 let fire: f32 = (0..super::PEOPLES)
                     .filter(|&g| self.systems[t].hulls[g] > 0)
-                    .map(|g| self.firing(t, g))
+                    .map(|g| self.firing(t, g) as f32)
                     .sum();
                 self.sign(q, &offers, &terms);
                 let b = &mut self.books;
