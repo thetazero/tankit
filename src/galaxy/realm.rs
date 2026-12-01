@@ -39,8 +39,8 @@ const FOLD_REACH: f32 = 0.8;
 pub enum Arm {
     /// After crystal and ground.
     Smart,
-    /// After what its people want (the Uthenn's only, so far:
-    /// tungsten cubes).
+    /// After what its people want: the Uthenn's tungsten cubes, the
+    /// Resonant's crystal (the others have none, so far).
     Wants,
     /// After ground, by better gear: what it saves goes on research, and it
     /// attacks whenever it can win.
@@ -52,7 +52,7 @@ impl Arm {
 
     /// The arms of side `f`'s realms.
     pub fn of(f: usize) -> &'static [Arm] {
-        if f == Faction::Uthenn.index() {
+        if f == Faction::Uthenn.index() || f == Faction::Resonant.index() {
             &Arm::ALL
         } else {
             &[Arm::Smart, Arm::Shrewd]
