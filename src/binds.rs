@@ -34,6 +34,8 @@ pub enum Action {
     Garage,
     NextHull,
     NextTurret,
+    /// Blow up your own tank.
+    SelfDestruct,
     /// Garage: equip the highlighted part, or buy it.
     Equip,
     /// Garage: upgrade the highlighted part.
@@ -61,7 +63,7 @@ impl Context {
 pub const SLOTS: usize = 2;
 
 /// Every action, in the order the settings panel lists them.
-pub const ACTIONS: [Action; 19] = [
+pub const ACTIONS: [Action; 20] = [
     Action::Forward,
     Action::Reverse,
     Action::TurnLeft,
@@ -78,6 +80,7 @@ pub const ACTIONS: [Action; 19] = [
     Action::Garage,
     Action::NextHull,
     Action::NextTurret,
+    Action::SelfDestruct,
     Action::Equip,
     Action::Upgrade,
     Action::SwitchTab,
@@ -107,6 +110,7 @@ impl Action {
             Action::Garage => "GARAGE",
             Action::NextHull => "NEXT HULL",
             Action::NextTurret => "NEXT TURRET",
+            Action::SelfDestruct => "SELF-DESTRUCT",
             Action::Equip => "EQUIP / BUY",
             Action::Upgrade => "UPGRADE",
             Action::SwitchTab => "HULL / TURRET TAB",
@@ -132,6 +136,7 @@ impl Action {
             Action::Garage => "garage",
             Action::NextHull => "next_hull",
             Action::NextTurret => "next_turret",
+            Action::SelfDestruct => "self_destruct",
             Action::Equip => "equip",
             Action::Upgrade => "upgrade",
             Action::SwitchTab => "switch_tab",
@@ -170,6 +175,7 @@ impl Action {
             Action::Garage => (K::KeyG, None),
             Action::NextHull => (K::Digit1, None),
             Action::NextTurret => (K::Digit2, None),
+            Action::SelfDestruct => (K::Delete, None),
             Action::Equip => (K::KeyE, None),
             Action::Upgrade => (K::KeyU, None),
             Action::SwitchTab => (K::KeyQ, Some(K::Tab)),
@@ -406,6 +412,19 @@ impl<'de> Deserialize<'de> for Binds {
                 }
             }
         }
+        // Saved before self-destruct: if its default key already does
+        // something else in battle, it goes without one.
+        let sd = Action::SelfDestruct;
+        if !map.contains_key(sd.key()) {
+            let free = binds.keys(sd).map(|key| {
+                key.filter(|&code| {
+                    !ACTIONS.iter().any(|&o| {
+                        o != sd && o.context().overlaps(sd.context()) && binds.is(o, code)
+                    })
+                })
+            });
+            binds.0[sd.index()] = free;
+        }
         Ok(binds)
     }
 }
@@ -511,5 +530,14 @@ mod tests {
         )
         .unwrap();
         assert_eq!(new.keys(Action::CameraUp), [Some(KeyCode::PageUp), None]);
+    }
+
+    #[test]
+    fn old_profiles_keep_delete_where_it_was() {
+        let old: Binds = serde_json::from_str(r#"{"fire": ["Delete"]}"#).unwrap();
+        assert!(old.is(Action::Fire, KeyCode::Delete));
+        assert_eq!(old.keys(Action::SelfDestruct), [None, None]);
+        let old: Binds = serde_json::from_str(r#"{"fire": ["KeyF"]}"#).unwrap();
+        assert!(old.is(Action::SelfDestruct, KeyCode::Delete));
     }
 }

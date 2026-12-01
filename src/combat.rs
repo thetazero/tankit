@@ -2741,14 +2741,28 @@ impl Match {
             })
             .collect();
         for i in out {
-            let f = &self.fighters[i];
-            if !f.is_husk() {
-                let killer = f.hit_by.filter(|_| f.since_hit < FALL_CREDIT).unwrap_or(i);
-                self.kill(killer, i);
-            }
-            if self.fighters[i].alive {
-                self.wreck(i);
-            }
+            self.destroy_outright(i);
+        }
+    }
+
+    /// Tank `i` goes down for good now, a Vigil husk and all. Whoever hit it
+    /// last in the last few seconds gets the kill, as for a fall.
+    fn destroy_outright(&mut self, i: usize) {
+        let f = &self.fighters[i];
+        if !f.is_husk() {
+            let killer = f.hit_by.filter(|_| f.since_hit < FALL_CREDIT).unwrap_or(i);
+            self.kill(killer, i);
+        }
+        if self.fighters[i].alive {
+            self.wreck(i);
+        }
+    }
+
+    /// The player blows up their own tank, spawn shield or not. It's a death
+    /// like any other: the hull is spent, and a recent hit still gets the kill.
+    pub fn self_destruct(&mut self) {
+        if self.phase == Phase::Playing && self.fighters[0].alive {
+            self.destroy_outright(0);
         }
     }
 
@@ -2766,14 +2780,7 @@ impl Match {
             })
             .collect();
         for i in hit {
-            let f = &self.fighters[i];
-            if !f.is_husk() {
-                let killer = f.hit_by.filter(|_| f.since_hit < FALL_CREDIT).unwrap_or(i);
-                self.kill(killer, i);
-            }
-            if self.fighters[i].alive {
-                self.wreck(i);
-            }
+            self.destroy_outright(i);
         }
     }
 
@@ -6219,6 +6226,37 @@ mod tests {
         m.hold.as_mut().unwrap().held[0] = 5.5;
         assert_eq!((m.score(0), m.score(1)), (5, 0));
         assert_eq!(m.leader(), Some(0));
+    }
+
+    /// Self-destructing wrecks any hull outright, a Vigil and its husk too;
+    /// it's nobody's kill unless someone hit you just before.
+    #[test]
+    fn self_destruct_wrecks_the_player_once() {
+        for hull in crate::garage::HULLS {
+            for (hit, husk) in [(false, false), (true, false), (false, true)] {
+                let mut m = Match::new(Map::reservoir(0), 0, 1, 1);
+                m.start();
+                m.phase = Phase::Over;
+                m.self_destruct();
+                assert!(m.fighters[0].alive, "after the round");
+                m.phase = Phase::Playing;
+                m.world.set_hull(0, hull);
+                if hit {
+                    m.fighters[0].shield = 0.0;
+                    m.damage(1, 0, 1.0);
+                }
+                if husk {
+                    m.kill(0, 0);
+                }
+                m.self_destruct();
+                // Already down: no second death.
+                m.self_destruct();
+                assert!(!m.fighters[0].alive, "{hull:?}");
+                assert_eq!(m.fighters[0].deaths, 1);
+                assert_eq!(m.fighters[0].kills, 0);
+                assert_eq!(m.fighters[1].kills, u32::from(hit));
+            }
+        }
     }
 
     /// The crystal mine borer's beam: a tank parked beside it is fine, one that

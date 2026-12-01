@@ -1576,7 +1576,7 @@ fn back_y(h: f32) -> f32 {
 }
 
 /// Pitch of a key's row, and of the label over each column of them.
-const CONTROL_ROW: f32 = UNIT * 4.5;
+const CONTROL_ROW: f32 = UNIT * 4.0;
 const CONTROL_LABEL: f32 = UNIT * 4.5;
 /// A key slot, and the gap between two.
 const SLOT: Vec2 = Vec2::new(UNIT * 9.0, UNIT * 3.5);
@@ -2244,6 +2244,17 @@ mod tests {
             let wide = crate::ui::measure(action.name(), &design::SMALL);
             assert!(wide < room, "{} is {wide} of {room}", action.name());
         }
+    }
+
+    #[test]
+    fn battle_keys_clear_the_back_button() {
+        let rows = ACTIONS
+            .iter()
+            .filter(|a| a.context() != Context::Garage)
+            .count();
+        let end = PAGE_TOP + UNIT * 12.0 + CONTROL_LABEL + (rows - 1) as f32 * CONTROL_ROW + SLOT.y;
+        let back = back_y(REF_HEIGHT);
+        assert!(end < back, "the keys end at {end}, back starts at {back}");
     }
 
     #[test]
