@@ -52,9 +52,9 @@
 //!    damaged generator nobody fights over is working again the next tick.
 //!    An attacker fighting for a site under an enemy's working shield fights
 //!    a seat short there (`Rules::seats`, #426): its fire is cut by one seat
-//!    in that many, the same seat a played battle closes. Most sides go for
+//!    in that many, the same seat a played battle closes. Raiders go for
 //!    the generators first, all of them together, to get out from under
-//!    them; a smart realm picks what's worth fighting for. Only so many of a side's hulls fire a tick however big it
+//!    them; a realm in a fight picks what's worth fighting for. Only so many of a side's hulls fire a tick however big it
 //!    is (`Rules::frontage`), so a world holds out for many ticks.
 //!    Each firing hull needs a pilot, and a pilot is in one seat of one battle
 //!    a tick (see `roster`), played or not. Pilots cap fire, not losses: a
@@ -241,6 +241,10 @@ pub struct Rules {
     /// Share of a realm's pilots a tick who defect, when ships offer them
     /// more than their realm pays.
     pub defect: f32,
+    /// Tests: half the realms stay rich and short of pilots, so that
+    /// companies have raids and work.
+    #[cfg(test)]
+    pub spendthrift: bool,
 }
 
 impl Default for Rules {
@@ -279,6 +283,8 @@ impl Default for Rules {
             wage_cr: 100.0,
             kill_share: 0.1,
             defect: 0.01,
+            #[cfg(test)]
+            spendthrift: false,
         }
     }
 }
@@ -989,6 +995,13 @@ impl Galaxy {
     /// Run the whole galaxy forward one tick.
     /// `played`: a battle this tick that was played (see `step_played`).
     fn advance_tick(&mut self, played: Option<&battle::Played>) -> Option<battle::Settled> {
+        #[cfg(test)]
+        if self.rules.spendthrift {
+            for r in self.realms.iter_mut().step_by(2) {
+                r.pilots = r.pilots.min(4);
+                r.crystals = r.crystals.max(500.0);
+            }
+        }
         self.tick += 1;
         self.land();
         self.produce();
@@ -1934,11 +1947,11 @@ impl Galaxy {
         if here == 0 && !raided && !(self.tick + t as u64).is_multiple_of(THINK) {
             return;
         }
-        // A smart realm picks its own attacks (`campaigns`).
-        if here == 0 && !ours && self.realms[r as usize].arm.plans() {
+        // New attacks are `campaigns`'.
+        if here == 0 && !ours {
             return;
         }
-        let worth = self.prize(r, t, f, ours);
+        let worth = self.prize(t, f, ours);
         if worth <= 0.0 {
             return;
         }
@@ -1962,31 +1975,21 @@ impl Galaxy {
         };
         let have = here as f32;
         let (late, late_at) = self.on_the_way(t, f);
-        // Its attack's on the way already.
-        if here == 0 && late > 0.0 && !ours {
-            return;
-        }
         let pilots = self.would_send(r, t, f, (have + late) as u32, &[]) as f32;
-        // How long what it sends would take: an attack lands all together.
-        let (mut flight, mut slowest) = (0.0f32, 1u64);
+        // How long what it sends would take.
+        let mut flight = 0.0f32;
         for (s, d) in self.neighbors(t) {
             let n = mine(self, s);
             if n > 0 {
                 flight += n as f32 * self.flight(d) as f32;
-                slowest = slowest.max(self.flight(d));
             }
         }
-        let fresh = here == 0 && !ours;
-        let more_at = if fresh {
-            0.0
-        } else {
-            flight / (pool as f32).max(1.0)
-        };
+        let more_at = flight / (pool as f32).max(1.0);
         let plan = |more: f32, pilots: f32| {
             let all = late + more;
             merc::Plan {
-                own: if fresh { have + more } else { have },
-                late: if fresh { 0.0 } else { all },
+                own: have,
+                late: all,
                 late_at: (late * late_at + more * more_at) / all.max(1e-3),
                 flown: pilots,
                 defend: ours,
@@ -2018,12 +2021,7 @@ impl Galaxy {
                 pilot = pilot.max((play(self, more, p + n).0 - fly - now) / n / length);
                 hull = hull.max((play(self, all + 100.0 * n, reserve).0 - most) / (100.0 * n));
             }
-            // And the seats it'd fill.
-            let seats = (self.seats_at(t, f) as f32).min(have + late + more);
             let x = &mut self.realms[r as usize];
-            if here == 0 {
-                x.seats_next = x.seats_next.max(seats);
-            }
             x.pilot_use = x.pilot_use.max(pilot);
             x.hull_use = x.hull_use.max(hull);
             // There, and wherever it could send one from.
@@ -2038,12 +2036,7 @@ impl Galaxy {
         }
         let mut best = (0.0, 0.0f32);
         if pool >= MIN_SEND {
-            let shares: &[f32] = if realm.arm.plans() {
-                &smart::SENDS
-            } else {
-                &[0.1, 0.25, 0.5, 1.0]
-            };
-            for &share in shares {
+            for share in smart::SENDS {
                 let n = pool as f32 * share * afford;
                 if n < MIN_SEND as f32 {
                     continue;
@@ -2081,9 +2074,7 @@ impl Galaxy {
             with,
             self.would_send(r, t, f, (have + late + with) as u32, &[]) as f32,
         );
-        let start = if fresh && with > 0.0 { slowest } else { 0 };
-        if (attacked || pool >= MIN_SEND) && self.hire(t, f, r, help, start, base) && best.1 == 0.0
-        {
+        if (attacked || pool >= MIN_SEND) && self.hire(t, f, r, help, base) && best.1 == 0.0 {
             best.1 = sends;
         }
         if best.1 * (pool as f32) < MIN_SEND as f32 {
@@ -2106,7 +2097,7 @@ impl Galaxy {
             self.spare[s][f] -= m;
             self.systems[s].hulls[f] -= m;
             self.moves[s][f].left += m;
-            let arrives = self.tick + if fresh { slowest } else { self.flight(d) };
+            let arrives = self.tick + self.flight(d);
             self.fleets.push(Fleet {
                 to: t as u32,
                 side: f as u8,

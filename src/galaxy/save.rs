@@ -348,9 +348,9 @@ struct SavedRealm {
     /// What it pays each.
     #[serde(default)]
     wage: f32,
-    /// Its arm: 2 for smart, 3 for one after what its people want, else
-    /// plain (0 hired no mercs, once). Saves from
-    /// before arms have none: half their realms become smart ones.
+    /// Its arm: 3 for one after what its people want, 2 for smart (0 and
+    /// 1 were others, gone: smart now). Saves from before arms have none:
+    /// each gets one of its people's.
     #[serde(default)]
     arm: Option<u8>,
     #[serde(default)]
@@ -361,7 +361,7 @@ struct SavedRealm {
     /// What a pilot, and a hull, have lately been worth to it.
     #[serde(default)]
     senses: Option<[f32; 4]>,
-    /// `Realm::seats`, `seats_next`, `seats_now`.
+    /// The last is `Realm::seats_now` (the others are gone).
     #[serde(default)]
     seats: Option<[f32; 3]>,
 }
@@ -442,11 +442,14 @@ impl Galaxy {
                     research: r.research,
                     pilots: Some(r.pilots),
                     wage: r.wage,
-                    arm: Some(1 + r.arm as u8),
+                    arm: Some(match r.arm {
+                        Arm::Smart => 2,
+                        Arm::Wants => 3,
+                    }),
                     rival: (r.rival != NONE).then_some(r.rival),
                     fronts: r.fronts,
                     senses: Some([r.pilot_worth, r.hull_worth, r.pilot_use, r.hull_use]),
-                    seats: Some([r.seats, r.seats_next, r.seats_now]),
+                    seats: Some([0.0, 0.0, r.seats_now]),
                 })
                 .collect(),
             splits: self.splits,
@@ -596,9 +599,8 @@ impl Galaxy {
                 wage: r.wage,
                 rival: r.rival.unwrap_or(NONE),
                 arm: match r.arm {
-                    Some(2) => Arm::Smart,
                     Some(3) => Arm::Wants,
-                    Some(_) => Arm::Plain,
+                    Some(_) => Arm::Smart,
                     None => Arm::draw(r.faction as usize, &mut Rng::new(0xA_2B ^ i as u64)),
                 },
                 fronts: r.fronts,
@@ -606,8 +608,6 @@ impl Galaxy {
                 hull_worth: r.senses.map_or(0.2, |x| x[1]),
                 pilot_use: r.senses.map_or(0.0, |x| x[2]),
                 hull_use: r.senses.map_or(0.0, |x| x[3]),
-                seats: r.seats.map_or(0.0, |x| x[0]),
-                seats_next: r.seats.map_or(0.0, |x| x[1]),
                 seats_now: r.seats.map_or(0.0, |x| x[2]),
                 crystals: r.crystals,
                 income: r.income,
@@ -903,9 +903,15 @@ impl Galaxy {
                     })
             })
         };
-        while !hired(&g) {
+        // Realms seldom hire as it is.
+        g.rules.spendthrift = true;
+        for _ in 0..400 {
+            if hired(&g) {
+                break;
+            }
             g.step();
         }
+        assert!(hired(&g), "seed {seed}: nobody hired a company");
         // Only that work, so it's what's found, and nobody's hired against it.
         let best = (0..g.companies.len())
             .filter(|&c| {

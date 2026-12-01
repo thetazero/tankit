@@ -32,40 +32,32 @@ pub const NONE: u32 = u32::MAX;
 /// within this share of the reach of all of it.
 const FOLD_REACH: f32 = 0.8;
 
-/// How a realm runs its war: each is one of its people's at random, to see which
-/// fares better. A realm breaking away keeps its parent's way, and realms only
+/// How a realm runs its war (see `smart`): each is one of its people's at random,
+/// to see which fares better. A realm breaking away keeps its parent's way, and realms only
 /// fold together with their own kind. All play by the same rules.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Arm {
-    /// As realms always have.
-    Plain,
-    /// Plans its war (see `smart`).
+    /// After crystal and ground.
     Smart,
-    /// Plans it, after what its people want (the Uthenn's only, so far:
+    /// After what its people want (the Uthenn's only, so far:
     /// tungsten cubes).
     Wants,
 }
 
 impl Arm {
-    pub const ALL: [Arm; 3] = [Arm::Plain, Arm::Smart, Arm::Wants];
+    pub const ALL: [Arm; 2] = [Arm::Smart, Arm::Wants];
 
     /// The arms of side `f`'s realms.
     pub fn of(f: usize) -> &'static [Arm] {
         if f == Faction::Uthenn.index() {
             &Arm::ALL
         } else {
-            &Arm::ALL[..2]
+            &Arm::ALL[..1]
         }
-    }
-
-    /// Whether it plans its war at all.
-    pub fn plans(self) -> bool {
-        self != Arm::Plain
     }
 
     pub fn name(self) -> &'static str {
         match self {
-            Arm::Plain => "plain",
             Arm::Smart => "smart",
             Arm::Wants => "wants",
         }
@@ -108,15 +100,12 @@ pub struct Realm {
     /// Its best use this tick for one more of each (scratch).
     pub pilot_use: f32,
     pub hull_use: f32,
-    /// The seats its pilots have lately had to fill; and those in its fights
-    /// now, and in the biggest it could start (scratch).
-    pub seats: f32,
+    /// The seats in its fights now (scratch).
     pub seats_now: f32,
-    pub seats_next: f32,
     /// Free pilots it took on this tick (scratch).
     pub hired: u32,
     pub arm: Arm,
-    /// The neighbor a smart realm's out to conquer, if any.
+    /// The neighbor it's out to conquer, if any.
     pub rival: u32,
     /// Systems it's fighting in, as of the last tick's battles.
     pub fronts: u32,
@@ -141,11 +130,9 @@ impl Realm {
             hull_worth: 0.01,
             pilot_use: 0.0,
             hull_use: 0.0,
-            seats: 0.0,
             seats_now: 0.0,
-            seats_next: 0.0,
             hired: 0,
-            arm: Arm::Plain,
+            arm: Arm::Smart,
             rival: NONE,
             fronts: 0,
             fell: 0,
@@ -163,10 +150,8 @@ impl Realm {
         (0.25 * self.income.max(0.0) / self.pay(rules)).min(rules.seats * 6.0) as u32
     }
 
-    /// Pay its pilots (those it can't pay leave), then train some if there's
-    /// a seat for them and one's worth more over a career than its training
-    /// and pay, or let some go if one's worth less than its pay, or has no
-    /// seat to fill. Returns those who left or were let go.
+    /// Pay its pilots (those it can't pay leave), then take some on or
+    /// let some go, toward its budget (`crew_up`). Returns those who left or were let go.
     pub fn keep_pilots(&mut self, rules: &super::Rules, retired: u32, free: u32) -> u32 {
         // What its fights showed this tick.
         self.pilot_worth += rules.sense * (self.pilot_use - self.pilot_worth);
@@ -178,41 +163,13 @@ impl Realm {
         };
         self.hull_worth += sense * (self.hull_use - self.hull_worth);
         (self.pilot_use, self.hull_use) = (0.0, 0.0);
-        let need = self.seats_now + self.seats_next;
-        self.seats += (need - self.seats).max(rules.sense * (need - self.seats));
-        self.seats_next = 0.0;
         self.pilots -= retired.min(self.pilots);
         let upkeep = self.pay(rules);
         let before = self.pilots;
         self.pilots = self.pilots.min((self.crystals / upkeep) as u32);
         self.crystals = (self.crystals - self.pilots as f32 * upkeep).max(0.0);
-        let mut left = before - self.pilots;
-        if self.arm.plans() {
-            return left + self.crew_up(rules, free);
-        }
-        // Over a career, what one earns it over their pay.
-        let gain = (self.pilot_worth - upkeep) / rules.career.max(1e-6);
-        let open = (self.seats.ceil() as u32).saturating_sub(self.pilots);
-        let idle = self.pilots.saturating_sub(self.seats.ceil() as u32);
-        if gain > 0.0 && free > 0 && open > 0 {
-            // Pilots out of work need no training.
-            let n = rules.train.min(free).min(open);
-            self.pilots += n;
-            self.hired = n;
-        } else if gain > rules.train_cost && open > 0 {
-            let n = rules
-                .train
-                .min(open)
-                .min((self.crystals / rules.train_cost.max(1e-6)) as u32);
-            self.pilots += n;
-            self.crystals -= n as f32 * rules.train_cost;
-        } else if gain < 0.0 || idle > 0 {
-            let all = if gain < 0.0 { self.pilots } else { idle };
-            let n = rules.train.min(all);
-            self.pilots -= n;
-            left += n;
-        }
-        left
+        let left = before - self.pilots;
+        left + self.crew_up(rules, free)
     }
 }
 

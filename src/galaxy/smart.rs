@@ -1,17 +1,14 @@
-//! How smart realms, and companies, run their war.
-//!
-//! They play by the same rules as the others, knowing no more than they do:
-//! only what they decide differs.
+//! How realms, and companies, run their war.
 //!
 //! **Pilots.** Fights go to whoever fills more seats, and crystal in a vault
-//! only waits for someone to take it. So a smart realm budgets: it keeps as
+//! only waits for someone to take it. So a realm budgets: it keeps as
 //! many pilots as its income and a share of its savings pay for, whatever
 //! its last fights showed, and lets them go only when the budget's short.
 //!
 //! **Campaigns.** It doesn't go for whatever world it looks at first: it
 //! weighs every one in reach, with forces of every size, and launches the
 //! best attack it has idle pilots and crystal for, looking further ahead
-//! than others do and sticking with the neighbor it's begun on.
+//! than it would to hold one, and sticking with the neighbor it's begun on.
 //!
 //! **Wants.** Some realms are after what their people want: the Uthenn, as
 //! many tungsten cubes as they can control. They pay for those in attacks,
@@ -35,7 +32,7 @@ use super::merc::Plan;
 use super::realm::{Arm, NONE, Realm};
 use super::{FTL_RANGE, Fleet, Galaxy, MIN_SEND, Rules, SIDES, SiteKind};
 
-/// Share of its income a smart realm's payroll may take for good...
+/// Share of its income a realm's payroll may take for good...
 const PAYROLL: f32 = 0.6;
 /// (less for one after what its people want: the rest goes on conquest.)
 const WANTS_PAYROLL: f32 = 0.35;
@@ -43,7 +40,7 @@ const WANTS_PAYROLL: f32 = 0.35;
 const RUNWAY: f32 = 80.0;
 
 impl Realm {
-    /// The pilots a smart realm can keep paying.
+    /// The pilots a realm can keep paying.
     pub(crate) fn crew_budget(&self, rules: &Rules) -> u32 {
         let net = self.income.max(0.0) * (1.0 - rules.research);
         let payroll = match self.arm {
@@ -53,7 +50,7 @@ impl Realm {
         ((payroll * net + self.crystals.max(0.0) / RUNWAY) / self.pay(rules)) as u32
     }
 
-    /// A smart realm takes pilots on toward its budget, those out of work
+    /// A realm takes pilots on toward its budget, those out of work
     /// first, or lets some go. Returns those let go.
     pub(crate) fn crew_up(&mut self, rules: &Rules, free: u32) -> u32 {
         let budget = self.crew_budget(rules);
@@ -81,9 +78,9 @@ impl Realm {
     }
 }
 
-/// Shares of what it could bring a smart realm thinks of sending.
+/// Shares of what it could bring a realm thinks of sending.
 pub(crate) const SENDS: [f32; 6] = [0.01, 0.03, 0.1, 0.25, 0.5, 1.0];
-/// Ticks of a world's output a smart realm counts on when it attacks: it
+/// Ticks of a world's output a realm counts on when it attacks: it
 /// means to keep it. And what any world's worth to it, crystal or none, for
 /// its ground.
 const HORIZON: f32 = 100.0;
@@ -110,12 +107,9 @@ pub(crate) const PAUSE: f32 = 4.0;
 const GUARD: f32 = 10.0;
 
 impl Galaxy {
-    /// System `t`'s worth to realm `r` (`worth`, as long as it looks ahead).
-    pub(crate) fn prize(&self, r: u32, t: usize, f: usize, own: bool) -> f32 {
+    /// System `t`'s worth to side `f` (`worth`, as long as it looks ahead).
+    pub(crate) fn prize(&self, t: usize, f: usize, own: bool) -> f32 {
         let hold = self.hold_for();
-        if !self.realms[r as usize].arm.plans() {
-            return self.worth_over(t, f, own, hold);
-        }
         let ticks = hold.max(if own { 0.0 } else { HORIZON });
         self.worth_over(t, f, own, ticks)
     }
@@ -132,10 +126,10 @@ impl Galaxy {
     }
 }
 
-/// Force sizes a smart realm thinks of attacking with.
+/// Force sizes a realm thinks of attacking with.
 const FORCES: [u32; 6] = [300, 1000, 3000, 8000, 20_000, 60_000];
 
-/// An attack a smart realm might launch.
+/// An attack a realm might launch.
 #[derive(Clone)]
 struct Attack {
     t: usize,
@@ -146,13 +140,12 @@ struct Attack {
 }
 
 impl Galaxy {
-    /// Smart realms of side `f` launch their attacks: each, now and then,
+    /// The realms of side `f` launch their attacks: each, now and then,
     /// the best it can find, with pilots to spare for it.
     pub(crate) fn campaigns(&mut self, f: usize) {
         for r in 0..self.realms.len() {
             let realm = &self.realms[r];
-            if !realm.arm.plans()
-                || realm.faction as usize != f
+            if realm.faction as usize != f
                 || realm.systems == 0
                 || (realm.arm != Arm::Wants && !(self.tick + r as u64).is_multiple_of(3))
             {
@@ -164,7 +157,7 @@ impl Galaxy {
             } else {
                 // Its own pilots are no match: would mercs' be?
                 for t in rich {
-                    if self.hire(t, f, r as u32, Plan::default(), 0, 0.0) {
+                    if self.hire(t, f, r as u32, Plan::default(), 0.0) {
                         break;
                     }
                 }
@@ -221,7 +214,7 @@ impl Galaxy {
             {
                 continue;
             }
-            let mut prize = self.prize(r, t, f, false);
+            let mut prize = self.prize(t, f, false);
             // It'll pay for what it wants, to take it (not to help or hold
             // it: that, it'd do too dearly).
             let wanted = self.wanted(r, t);
@@ -368,7 +361,7 @@ const INSTALMENT: f32 = 0.3;
 const CREDIT: f32 = 120.0;
 /// Ticks of a realm's income a company lends against.
 pub(crate) const LENDS: f32 = INSTALMENT * CREDIT;
-/// A smart realm keeps this many ticks' payroll by it when it can pay a bill
+/// A realm keeps this many ticks' payroll by it when it can pay a bill
 /// in instalments.
 const KEEP_BY: f32 = 10.0;
 /// What one after what its people want keeps, launching an attack.
@@ -387,14 +380,10 @@ impl Galaxy {
     }
 
     /// What realm `r` pays a company at once of a bill of `bill`, the rest in
-    /// instalments: all it can; but a smart realm keeps its pilots' pay by it.
+    /// instalments: all it can; but a realm keeps its pilots' pay by it.
     pub(crate) fn down_payment(&self, r: u32, bill: f32) -> f32 {
         let realm = &self.realms[r as usize];
-        let keep = if realm.arm.plans() {
-            KEEP_BY * realm.pilots as f32 * realm.pay(&self.rules)
-        } else {
-            0.0
-        };
+        let keep = KEEP_BY * realm.pilots as f32 * realm.pay(&self.rules);
         bill.min((realm.crystals - keep).max(0.0))
     }
 
@@ -416,7 +405,7 @@ const GENERATOR: f32 = 1.5;
 impl Galaxy {
     /// Whether realm `r` picks its battles.
     pub(crate) fn chooses(&self, r: u32) -> bool {
-        r != NONE && self.realms[r as usize].arm.plans()
+        r != NONE
     }
 
     /// The sites side `f`'s realm, fighting in system `s`, goes for: those

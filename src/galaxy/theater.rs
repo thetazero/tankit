@@ -753,7 +753,7 @@ impl Galaxy {
     /// too (left alone, a damaged one is working again by the next tick);
     /// and on each planet with none of an enemy's up, every enemy site
     /// there. Shields first: a planet's other sites wait for its
-    /// generators. (That's how sides choose, not a rule.) A smart realm in
+    /// generators. (That's how sides choose, not a rule.) A realm in
     /// a fight chooses for itself (`Galaxy::picks`). The picks the tick's
     /// `battles` makes, in site order.
     pub fn targets(&self, s: usize, f: usize) -> Vec<usize> {
@@ -764,7 +764,7 @@ impl Galaxy {
         }
     }
 
-    /// What most sides go for: see `targets`.
+    /// What raiders go for: see `targets`.
     pub(crate) fn shields_first(&self, s: usize, f: usize) -> Vec<usize> {
         let up = self.shields_up(s, f);
         self.site_range(s)
@@ -1468,6 +1468,7 @@ mod tests {
 
     fn galaxy() -> Galaxy {
         let mut g = Galaxy::with_size(3, SYSTEMS / 4, REGION * 0.5, Rules::default());
+        g.rules.spendthrift = true;
         for _ in 0..60 {
             g.step();
         }

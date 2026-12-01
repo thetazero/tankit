@@ -5,11 +5,13 @@
 use super::realm::Arm;
 use super::{Galaxy, REGION, Rules, SIDES, SYSTEMS};
 
+const ARMS: usize = Arm::ALL.len();
+
 /// Of the Uthenn's, the share of systems, of cubes controlled, and of the
 /// tungsten held, each arm's realms have, %; and the cubes all told.
-fn uthenn(g: &Galaxy) -> [[f64; 3]; 4] {
+fn uthenn(g: &Galaxy) -> [[f64; ARMS]; 4] {
     let f = crate::faction::Faction::Uthenn.index();
-    let mut out = [[0.0; 3]; 4];
+    let mut out = [[0.0; ARMS]; 4];
     for (s, sys) in g.systems.iter().enumerate() {
         let r = sys.realms[f];
         if r == super::realm::NONE {
@@ -38,8 +40,8 @@ fn uthenn(g: &Galaxy) -> [[f64; 3]; 4] {
 }
 
 /// The share of systems each arm's realms hold, %.
-fn holdings(g: &Galaxy) -> [f64; 3] {
-    let mut held = [0.0; 3];
+fn holdings(g: &Galaxy) -> [f64; ARMS] {
+    let mut held = [0.0; ARMS];
     for (_, r) in g.living() {
         held[r.arm as usize] += r.systems as f64;
     }
@@ -435,12 +437,12 @@ pub fn replay(seeds: &[u64]) {
 }
 
 pub fn run(ticks: u64, seeds: &[u64], arms: bool) {
-    let mut moved: Vec<[f64; 3]> = Vec::new();
-    let mut theirs: Vec<[[f64; 3]; 4]> = Vec::new();
+    let mut moved: Vec<[f64; ARMS]> = Vec::new();
+    let mut theirs: Vec<[[f64; ARMS]; 4]> = Vec::new();
     for &seed in seeds {
         let turns = if arms { Arm::ALL.len() } else { 1 };
-        let mut sum = [0.0; 3];
-        let mut cubes = [[0.0; 3]; 4];
+        let mut sum = [0.0; ARMS];
+        let mut cubes = [[0.0; ARMS]; 4];
         for turn in 0..turns {
             let mut rules = Rules::default();
             tweak(&mut rules);
@@ -453,28 +455,8 @@ pub fn run(ticks: u64, seeds: &[u64], arms: bool) {
             // which evens out then.
             for r in &mut g.realms {
                 let arms = Arm::of(r.faction as usize);
-                r.arm = arms[(r.arm as usize + turn) % arms.len()];
-            }
-            // `WARM=ticks`: no realm's smart till the war's that old.
-            let warm = std::env::var("WARM")
-                .ok()
-                .and_then(|x| x.parse::<u64>().ok());
-            if let Some(warm) = warm {
-                let arms: Vec<Arm> = g.realms.iter().map(|r| r.arm).collect();
-                for r in &mut g.realms {
-                    r.arm = Arm::Plain;
-                }
-                while g.tick < warm {
-                    // (those founded since too)
-                    for r in &mut g.realms {
-                        r.arm = Arm::Plain;
-                    }
-                    g.tick_once();
-                }
-                for (i, r) in g.realms.iter_mut().enumerate() {
-                    let theirs = Arm::of(r.faction as usize);
-                    r.arm = theirs[arms[i % arms.len()] as usize % theirs.len()];
-                }
+                let at = arms.iter().position(|&a| a == r.arm).unwrap_or(0);
+                r.arm = arms[(at + turn) % arms.len()];
             }
             let t0 = std::time::Instant::now();
             let (mut last, mut was, mut at) = (g.books, 0.0, 0);
@@ -482,7 +464,7 @@ pub fn run(ticks: u64, seeds: &[u64], arms: bool) {
             g.step();
             let start = holdings(&g);
             let began = uthenn(&g);
-            while g.tick < ticks + warm.unwrap_or(0) {
+            while g.tick < ticks {
                 g.tick_once();
                 spans.watch(&g);
                 if g.tick >= at + ticks / 8 {
@@ -511,7 +493,7 @@ pub fn run(ticks: u64, seeds: &[u64], arms: bool) {
             let end = holdings(&g);
             let ended = uthenn(&g);
             for k in 0..4 {
-                for a in 0..3 {
+                for a in 0..ARMS {
                     cubes[k][a] += ended[k][a] / turns as f64;
                 }
             }
@@ -529,12 +511,12 @@ pub fn run(ticks: u64, seeds: &[u64], arms: bool) {
                 ended[2],
                 began[2]
             );
-            for a in 0..3 {
+            for a in 0..ARMS {
                 sum[a] += (end[a] - start[a]) / turns as f64;
             }
             println!(
                 "  arms {:+.2?} points; {:.1} ms a tick",
-                [0, 1, 2].map(|a| end[a] - start[a]),
+                std::array::from_fn::<_, ARMS, _>(|a| end[a] - start[a]),
                 t0.elapsed().as_secs_f64() * 1e3 / g.tick as f64
             );
         }
