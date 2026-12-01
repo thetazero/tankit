@@ -15,6 +15,11 @@
 //! and are drawn to the ones that win most; and they keep fewer pilots and
 //! less crystal by, for more attacks.
 //!
+//! **Shrewd.** With seats full on both sides the better gear wins, so a shrewd
+//! realm pays fewer pilots and puts the savings into research, past what its
+//! payroll and next attacks need; so the share of its budget that goes on
+//! research varies. It looks for an attack every tick, and wants ground.
+//!
 //! **Battles.** In a fight it picks the sites worth fighting for: all of them,
 //! shielded or not, with the pilots to fill the seats; else fewer, so its
 //! pilots aren't spread too thin.
@@ -36,18 +41,38 @@ use super::{FTL_RANGE, Fleet, Galaxy, MIN_SEND, Rules, SIDES, SiteKind};
 const PAYROLL: f32 = 0.6;
 /// (less for one after what its people want: the rest goes on conquest.)
 const WANTS_PAYROLL: f32 = 0.35;
+/// (and a shrewd one's: its pilots fly better gear, so it needs fewer.)
+const SHREWD_PAYROLL: f32 = 0.3;
 /// ... and the ticks it spreads its savings over, to pay for more.
 const RUNWAY: f32 = 80.0;
+/// (a shrewd one hardly does: they're for research, and attacks.)
+const SHREWD_RUNWAY: f32 = 1000.0;
+/// A shrewd realm puts this share a tick of its savings into research, over
+/// so many ticks' pay for its pilots and so much crystal for its attacks.
+const INVEST: f32 = 0.1;
+const PAYDAYS: f32 = 10.0;
+const WAR_CHEST: f32 = 50.0;
 
 impl Realm {
     /// The pilots a realm can keep paying.
     pub(crate) fn crew_budget(&self, rules: &Rules) -> u32 {
         let net = self.income.max(0.0) * (1.0 - rules.research);
-        let payroll = match self.arm {
-            Arm::Wants => WANTS_PAYROLL,
-            _ => PAYROLL,
+        let (payroll, runway) = match self.arm {
+            Arm::Wants => (WANTS_PAYROLL, RUNWAY),
+            Arm::Shrewd => (SHREWD_PAYROLL, SHREWD_RUNWAY),
+            Arm::Smart => (PAYROLL, RUNWAY),
         };
-        ((payroll * net + self.crystals.max(0.0) / RUNWAY) / self.pay(rules)) as u32
+        ((payroll * net + self.crystals.max(0.0) / runway) / self.pay(rules)) as u32
+    }
+
+    /// Crystal a shrewd realm puts into research this tick out of its
+    /// savings, which would only wait in its vaults.
+    pub(crate) fn invest(&self, rules: &Rules) -> f32 {
+        if self.arm != Arm::Shrewd || crate::economy::upgrade_cost(self.tier).is_none() {
+            return 0.0;
+        }
+        let keep = PAYDAYS * self.pilots as f32 * self.pay(rules) + WAR_CHEST;
+        INVEST * (self.crystals - keep).max(0.0)
     }
 
     /// A realm takes pilots on toward its budget, those out of work
@@ -85,6 +110,8 @@ pub(crate) const SENDS: [f32; 6] = [0.01, 0.03, 0.1, 0.25, 0.5, 1.0];
 /// its ground.
 const HORIZON: f32 = 100.0;
 const LAND: f32 = 5.0;
+/// (a shrewd one's more after it.)
+const SHREWD_LAND: f32 = 300.0;
 /// Share of a world it must expect to take, to attack.
 const SURE: f32 = 0.5;
 /// What a tungsten cube's worth to a realm after them, in crystal (a planet's
@@ -147,7 +174,7 @@ impl Galaxy {
             let realm = &self.realms[r];
             if realm.faction as usize != f
                 || realm.systems == 0
-                || (realm.arm != Arm::Wants && !(self.tick + r as u64).is_multiple_of(3))
+                || (realm.arm == Arm::Smart && !(self.tick + r as u64).is_multiple_of(3))
             {
                 continue;
             }
@@ -187,7 +214,8 @@ impl Galaxy {
         let idle = pilots - realm.seats_now - out;
         let keep = match realm.arm {
             Arm::Wants => WANTS_KEEP_BY,
-            _ => KEEP_BY,
+            Arm::Shrewd => SHREWD_KEEP_BY,
+            Arm::Smart => KEEP_BY,
         };
         let fund = realm.crystals - keep * pilots * realm.pay(&self.rules);
         if idle < self.rules.seats || fund <= 0.0 {
@@ -219,7 +247,10 @@ impl Galaxy {
             // it: that, it'd do too dearly).
             let wanted = self.wanted(r, t);
             prize += wanted;
-            prize += LAND;
+            prize += match realm.arm {
+                Arm::Shrewd => SHREWD_LAND,
+                _ => LAND,
+            };
             if sys.pos.distance(seat) > self.rules.reach {
                 prize *= 0.5;
             }
@@ -366,6 +397,8 @@ pub(crate) const LENDS: f32 = INSTALMENT * CREDIT;
 const KEEP_BY: f32 = 10.0;
 /// What one after what its people want keeps, launching an attack.
 const WANTS_KEEP_BY: f32 = 3.0;
+/// And a shrewd one.
+const SHREWD_KEEP_BY: f32 = 2.0;
 /// How a company's margin moves with each contract, and each time it
 /// goes a while without one; and how far.
 pub(crate) const MARGIN_UP: f32 = 1.1;

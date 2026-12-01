@@ -348,7 +348,7 @@ struct SavedRealm {
     /// What it pays each.
     #[serde(default)]
     wage: f32,
-    /// Its arm: 3 for one after what its people want, 2 for smart (0 and
+    /// Its arm: 4 for shrewd, 3 for one after what its people want, 2 for smart (0 and
     /// 1 were others, gone: smart now). Saves from before arms have none:
     /// each gets one of its people's.
     #[serde(default)]
@@ -445,6 +445,7 @@ impl Galaxy {
                     arm: Some(match r.arm {
                         Arm::Smart => 2,
                         Arm::Wants => 3,
+                        Arm::Shrewd => 4,
                     }),
                     rival: (r.rival != NONE).then_some(r.rival),
                     fronts: r.fronts,
@@ -600,6 +601,7 @@ impl Galaxy {
                 rival: r.rival.unwrap_or(NONE),
                 arm: match r.arm {
                     Some(3) => Arm::Wants,
+                    Some(4) => Arm::Shrewd,
                     Some(_) => Arm::Smart,
                     None => Arm::draw(r.faction as usize, &mut Rng::new(0xA_2B ^ i as u64)),
                 },
