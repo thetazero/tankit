@@ -1034,6 +1034,75 @@ fn tick_summary_keeps_hulls_back_aboard() {
     assert_eq!(t.at(60.0).mercs[f], 997);
 }
 
+/// A raid that wins gives its ground back as it leaves, but the pages after
+/// it show the world the raiders' (#729).
+#[test]
+fn a_won_raid_shows_the_world_as_the_raiders() {
+    for won in [true, false] {
+        let mut g = small_war();
+        for c in 1..g.companies.len() {
+            g.companies[c].contract = None;
+        }
+        let (s, f) = (0, super::RAID);
+        g.crew = Some(g.companies[0].id);
+        g.systems[s].hulls[f] = 9;
+        g.companies[0].contract = Some(super::merc::Contract {
+            realm: super::realm::NONE,
+            side: f as u8,
+            target: s as u32,
+            signed: g.tick,
+            upfront: 0.0,
+            rate: 0.0,
+            billed: 0.0,
+            wage: 0.0,
+            committed: if won { 9 } else { 99 },
+            field: 9,
+            inbound: 0,
+            arrives: g.tick,
+            lost: 0,
+            defend: false,
+            expected: 0.0,
+            expected_ticks: 0.0,
+            net: 0.0,
+            held: 0,
+            worth: 0.0,
+            loot: 0.0,
+        });
+        let owners = g.owners();
+        g.clear_moves();
+        // It takes the first world, all of it, and the vaults are empty (or not).
+        for i in g
+            .site_range(s)
+            .filter(|&i| g.sites[i].planet == 0)
+            .collect::<Vec<_>>()
+        {
+            let was = g.sites[i].owner as usize;
+            g.systems[s].held[was] -= 1;
+            g.systems[s].held[f] += 1;
+            g.sites[i].owner = f as u8;
+        }
+        for v in &mut g.vaults {
+            v.crystals = if won { 0.0 } else { 50.0 };
+        }
+        g.mercs();
+        assert!(g.site_range(s).all(|i| g.sites[i].owner as usize != f));
+        let t = g.tick_summary(s, f, &owners);
+        let mut card = g.theater_at(s, f);
+        let ground = g.ended.last().expect("it ended").ground;
+        assert_eq!(ground.is_some(), won);
+        if let Some(x) = ground {
+            x.show(&mut card);
+        }
+        for t in [t.at(60.0), card] {
+            for x in &t.sites {
+                assert_eq!(x.owner == f, won && x.planet == 0);
+            }
+        }
+        let taken = t.theater.sites.iter().filter(|x| x.planet == 0).count();
+        assert_eq!(t.flips.len(), if won { taken } else { 0 });
+    }
+}
+
 /// A side fires with no more hulls than it has pilots for, but loses
 /// hulls as fast as the enemy can kill them.
 #[test]

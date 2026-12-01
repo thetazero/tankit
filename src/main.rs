@@ -159,7 +159,7 @@ tankit [OPTIONS]
                           profile): the shot is --time seconds into the transfer playing over the
                           system view (past the summary of the contract that ended); warp: you
                           switch company to the first other ship with work, and your hull warps
-  --summary               (with --transfer) stop at the summary of how the old contract ended, before
+  --summary               (with --transfer or --plunder) stop at the summary of how the old contract ended, before
                           the transfer plays
   --failed                (with --summary) wait for a contract that failed (else the first to end)
   --tab <n>               (with --screen companies|contract) the nth filter on: 1-4 work for, 5-8 fight, 9 take, 10 hold
@@ -171,6 +171,8 @@ tankit [OPTIONS]
                           goes on until there's work, over the system you were last in
   --ticks                 (with --won) the page after a battle instead, before the missions
                           screen: what the war did to the system's hulls since the battle, and why
+  --plunder               (with --screen missions) your company just won a raid: the page after its
+                          last battle, or with --summary, the contract's
   --shields-down          (with --screen missions|site) every shield generator on the system's first
                           world is damaged, so its shields are down
   --own-hulls <n>         (with --front --hired) n of your company's hulls are your own: its bots
@@ -222,13 +224,15 @@ pub struct Args {
     /// `--time` seconds in: to another system (`Jump`), within the one
     /// it's in (`Move`), or the same contract renewed (`Renew`).
     transfer: Option<TransferKind>,
-    /// --summary, with --transfer: screenshot the contract summary card
+    /// --summary, with --transfer or --plunder: screenshot the contract summary card
     /// instead of the transfer animation.
     summary: bool,
     /// --failed, with --summary: show a failed contract.
     failed: bool,
     /// --won, for missions shots: your company just won its battle.
     won: bool,
+    /// --plunder, for missions shots: your company just won a raid (#729).
+    plunder: bool,
     /// --tab, for companies shots: the tab of who you'd fight (#454).
     tab: usize,
     /// --quiet, with --won: the galaxy ticks this many more times after the
@@ -789,6 +793,7 @@ fn parse_args() -> Result<Args> {
     let mut waiting = false;
     let mut failed = false;
     let mut won = false;
+    let mut plunder = false;
     let mut shields_down = false;
     let mut tab = 0;
     let mut quiet = 0;
@@ -995,6 +1000,7 @@ fn parse_args() -> Result<Args> {
             "--summary" => summary = true,
             "--failed" => failed = true,
             "--won" => won = true,
+            "--plunder" => plunder = true,
             "--shields-down" => shields_down = true,
             "--tab" => tab = args.next().context("--tab needs a number")?.parse()?,
             "--quiet" => quiet = args.next().context("--quiet needs a number")?.parse()?,
@@ -1294,6 +1300,7 @@ fn parse_args() -> Result<Args> {
         waiting,
         failed,
         won,
+        plunder,
         shields_down,
         tab,
         quiet,
@@ -1855,6 +1862,50 @@ fn menu_shot(args: &Args, shot: &ShotArgs) -> Result<()> {
                 }
                 for _ in 0..(shot.time / 0.01).round() as u32 {
                     menu.advance(0.01);
+                }
+            }
+            if args.plunder {
+                let mut g = galaxy::Galaxy::warmed(galaxy::save::SEED);
+                let mut tries = 0..4000;
+                // Each tick, aboard a raid: on till one's won, with the
+                // company's theater as it was shown before that.
+                let (t, owners) = loop {
+                    tries.next().context("no raid won")?;
+                    let raid = g.companies.iter().find(|c| {
+                        c.contract
+                            .is_some_and(|k| k.side as usize == galaxy::RAID && g.tick >= k.arrives)
+                    });
+                    let Some((id, k)) = raid.and_then(|c| Some((c.id, c.contract?))) else {
+                        g.step();
+                        continue;
+                    };
+                    g.crew = Some(id);
+                    let t = g.shown(&galaxy::theater::Shown {
+                        ship: id,
+                        signed: k.signed,
+                        system: k.target as usize,
+                        side: galaxy::RAID,
+                        over: 0,
+                        realm: String::new(),
+                        defend: false,
+                    });
+                    let owners = g.owners();
+                    g.clear_moves();
+                    g.step();
+                    let won = |e: &galaxy::theater::Ended| {
+                        e.tick == g.tick && e.ground.is_some_and(|x| x.sites != 0)
+                    };
+                    if g.ended.last().is_some_and(won) {
+                        break (t.context("no such system")?, owners);
+                    }
+                };
+                if args.summary {
+                    menu = menu::Menu::new();
+                    menu.input(menu::Nav::Select);
+                    menu.remember(t);
+                    menu.set_ended(&g.ended);
+                } else {
+                    summary = Some(g.tick_summary(t.system, galaxy::RAID, &owners));
                 }
             }
             if args.won {
