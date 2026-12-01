@@ -1115,6 +1115,7 @@ impl Galaxy {
         {
             let (mut ho, mut hm, mut he, mut spare) = (own, 0.0, he, spare0);
             let (mut late, mut seen) = (late, 0.0f32);
+            let mut fell = false;
             let (mut mine, mut theirs, mut gens) = (mine0, theirs0, gens0);
             for i in 0..self.rules.merc_term {
                 let was = (ho, hm, he, mine, theirs, gens, spare);
@@ -1248,8 +1249,15 @@ impl Galaxy {
                     hm *= left;
                     he = (he - kill_a * fought - kill_h * under).max(0.0);
                 }
-                // A raid goes on till it has everything (or all but).
-                if raid && theirs < 0.3 {
+                // Every site taken (or all but), the world's won (#735): what
+                // they had there is forfeit.
+                let won = theirs < 0.3;
+                if won && !defend && !fell {
+                    fell = true;
+                    he = 0.0;
+                }
+                // A raid goes on till then.
+                if raid && won {
                     return Forecast {
                         share: 1.0,
                         ticks: f32::max(paid, 1.0),
@@ -1258,16 +1266,7 @@ impl Galaxy {
                     };
                 }
                 // Done, the mercs go, and it holds on alone.
-                if here
-                    && hm >= 1.0
-                    && if defend {
-                        he < AT_WAR as f32
-                    } else if raid {
-                        false
-                    } else {
-                        mine > theirs
-                    }
-                {
+                if here && hm >= 1.0 && won && (!defend || he < AT_WAR as f32) {
                     hm = 0.0;
                 }
                 // Nothing changing, and nothing to come: the rest are the same.
@@ -1989,6 +1988,10 @@ impl Galaxy {
             }
             self.claim(t, f as usize);
         }
+        // Won, it's whoever's they've left it.
+        if self.home[t] as usize == super::RAID {
+            self.home[t] = self.systems[t].owner() as u8;
+        }
         let co = &mut self.companies[c];
         co.hulls += back;
         co.contract = None;
@@ -2182,9 +2185,9 @@ impl Galaxy {
             co.kill_rate += RATE_FADE * (co.kills as f32 / fielded - co.kill_rate);
             co.kills = 0;
             if f == super::RAID {
-                // Raiding for itself: off once it's got what's there, or it's
+                // Raiding for itself: off once it's won the system, or it's
                 // lost most of what it brought, or it's taking too long.
-                let got = self.vaults_of(t).iter().all(|v| v.crystals < 1.0);
+                let got = self.systems[t].all_held(f);
                 let spent = k.field * 4 < k.committed;
                 if got || spent || self.tick >= k.arrives + self.rules.merc_term as u64 {
                     self.books.raids_won += got as u64;
@@ -2224,16 +2227,12 @@ impl Galaxy {
                 k.realm = sys.realms[f];
             }
             let gone = self.realms[k.realm as usize].systems == 0 || sys.realms[f] != k.realm;
-            // An attack is won when the world falls; a defense when the
-            // attackers are gone and the world's still held. A defense ends
+            // An attack is won, as a raid is, when every site's taken (#735); a
+            // defense when they're all held and the attackers are gone. A defense ends
             // too if the world falls anyway.
             let won = !gone
-                && sys.held[f] > 0
-                && if k.defend {
-                    (0..SIDES).all(|g| g == f || sys.hulls[g] < AT_WAR)
-                } else {
-                    sys.owner() == f
-                };
+                && sys.all_held(f)
+                && (!k.defend || (0..SIDES).all(|g| g == f || sys.hulls[g] < AT_WAR));
             let fell = k.defend && sys.held[f] == 0;
             // Spent: every hull it committed is gone (#402, #429). Not
             // most of them: a company that commits x hulls fights with all
