@@ -432,6 +432,51 @@ fn shrewd_realms_invest_their_savings() {
     assert_eq!(r.invest(&rules), 0.0);
 }
 
+/// A keen realm keeps pilots by the seats it's had to fill, not by what it
+/// could pay.
+#[test]
+fn keen_realms_hire_by_need() {
+    let rules = Rules::default();
+    let mut r = realm::Realm {
+        arm: realm::Arm::Keen,
+        income: 100.0,
+        systems: 20,
+        ..realm::Realm::new(0, 0, 0)
+    };
+    let quiet = r.crew_budget(&rules);
+    r.crest = 200.0;
+    let busy = r.crew_budget(&rules);
+    assert!(0 < quiet && quiet < busy, "{quiet} then {busy}");
+    r.arm = realm::Arm::Shrewd;
+    assert!(busy < r.crew_budget(&rules));
+}
+
+/// Keen realms short of pilots poach other realms': nobody's made or lost,
+/// no realm takes on more than any could train in a tick, and they pay no
+/// less than those they took them from.
+#[test]
+fn keen_realms_poach() {
+    use realm::Arm;
+    let mut g = small_war();
+    let keen = g.living().find(|(_, r)| r.pilots > 0).unwrap().0;
+    for (i, r) in g.realms.iter_mut().enumerate() {
+        r.arm = if i == keen { Arm::Keen } else { Arm::Smart };
+        (r.pilots, r.wage, r.pilot_worth) = (400, 0.02, 0.0);
+    }
+    let r = &mut g.realms[keen];
+    (r.pilots, r.crystals, r.income) = (0, 500.0, 100.0);
+    let all = |g: &Galaxy| g.realms.iter().map(|r| r.pilots).sum::<u32>();
+    let before = all(&g);
+    for _ in 0..5 {
+        g.poach();
+        assert!(g.realms[keen].poached <= g.rules.train);
+    }
+    let r = &g.realms[keen];
+    assert!(r.pilots > 0 && g.books.poached == r.pilots as u64);
+    assert!(r.wage > 0.02);
+    assert_eq!(all(&g), before);
+}
+
 /// Only the Uthenn have realms after what they want, and what those want of
 /// a world is the cubes there and the cubes it'd make; none of its own.
 #[test]
