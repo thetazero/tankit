@@ -2,10 +2,12 @@
 //! market come to over a run, and which arms of realms and companies fare
 //! best, each galaxy run with the arms handed round so luck evens out.
 
+use super::merc::Way;
 use super::realm::Arm;
 use super::{Galaxy, REGION, Rules, SIDES, SYSTEMS};
 
 const ARMS: usize = Arm::ALL.len();
+const WAYS: usize = Way::ALL.len();
 
 /// Of the Uthenn's, the share of systems, of cubes controlled, and of the
 /// tungsten held, each arm's realms have, %; and the cubes all told.
@@ -37,6 +39,18 @@ fn uthenn(g: &Galaxy) -> [[f64; ARMS]; 4] {
         out[k] = out[k].map(|x| 100.0 * x / all);
     }
     out
+}
+
+/// Each company way's share of companies' worth (capital and what they're
+/// owed), %, how many there are of it, and what one's worth.
+fn companies(g: &Galaxy) -> [[f64; 3]; WAYS] {
+    let (mut sum, mut n) = ([0.0f64; WAYS], [0.0f64; WAYS]);
+    for c in &g.companies {
+        sum[c.way as usize] += (c.capital(g.hull_rate) + g.lent(c.id)) as f64;
+        n[c.way as usize] += 1.0;
+    }
+    let all = sum.iter().sum::<f64>().max(1.0);
+    std::array::from_fn(|w| [100.0 * sum[w] / all, n[w], sum[w] / n[w].max(1.0)])
 }
 
 /// The share of systems each arm's realms hold, %.
@@ -439,10 +453,12 @@ pub fn replay(seeds: &[u64]) {
 pub fn run(ticks: u64, seeds: &[u64], arms: bool) {
     let mut moved: Vec<[f64; ARMS]> = Vec::new();
     let mut theirs: Vec<[[f64; ARMS]; 4]> = Vec::new();
+    let mut firms: Vec<[[f64; 3]; WAYS]> = Vec::new();
     for &seed in seeds {
         let turns = if arms { Arm::ALL.len() } else { 1 };
         let mut sum = [0.0; ARMS];
         let mut cubes = [[0.0; ARMS]; 4];
+        let mut firm = [[0.0; 3]; WAYS];
         for turn in 0..turns {
             let mut rules = Rules::default();
             tweak(&mut rules);
@@ -457,6 +473,9 @@ pub fn run(ticks: u64, seeds: &[u64], arms: bool) {
                 let arms = Arm::of(r.faction as usize);
                 let at = arms.iter().position(|&a| a == r.arm).unwrap_or(0);
                 r.arm = arms[(at + turn) % arms.len()];
+            }
+            for c in &mut g.companies {
+                c.way = Way::ALL[(c.way as usize + turn) % WAYS];
             }
             let t0 = std::time::Instant::now();
             let (mut last, mut was, mut at) = (g.books, 0.0, 0);
@@ -479,19 +498,30 @@ pub fn run(ticks: u64, seeds: &[u64], arms: bool) {
                         uthenn(&g)[1],
                         uthenn(&g)[2]
                     );
-                    let of = |k: usize| g.books.trade[k] - last.trade[k];
-                    let n = of(0).max(1.0);
-                    let [loot, paid, out, wages, sail] = [1, 2, 3, 4, 5].map(|k| of(k) / n);
-                    println!(
-                        "         companies, each a tick: loot {loot:.2} contracts {paid:.2}, less setting out {out:.2} wages {wages:.2} sailing {sail:.2} upkeep {:.2}: {:+.2}",
-                        g.rules.ship_upkeep,
-                        loot + paid - out - wages - sail - g.rules.ship_upkeep as f64,
-                    );
+                    for (way, [share, count, each]) in Way::ALL.into_iter().zip(companies(&g)) {
+                        let w = way as usize;
+                        let of = |k: usize| g.books.trade[w][k] - last.trade[w][k];
+                        let n = of(0).max(1.0);
+                        let [loot, paid, out, wages, sail] = [1, 2, 3, 4, 5].map(|k| of(k) / n);
+                        println!(
+                            "         {} companies: {count:.0}, {share:.1}% of worth, {each:.0} each; each a tick: loot {loot:.2} contracts {paid:.2}, less setting out {out:.2} wages {wages:.2} sailing {sail:.2} upkeep {:.2}: {:+.2}",
+                            way.name(),
+                            g.rules.ship_upkeep,
+                            loot + paid - out - wages - sail - g.rules.ship_upkeep as f64,
+                        );
+                    }
                     (last, was, at) = (g.books, g.destroyed, g.tick);
                 }
             }
             let end = holdings(&g);
             let ended = uthenn(&g);
+            for (x, now) in firm
+                .iter_mut()
+                .flatten()
+                .zip(companies(&g).iter().flatten())
+            {
+                *x += now / turns as f64;
+            }
             for k in 0..4 {
                 for a in 0..ARMS {
                     cubes[k][a] += ended[k][a] / turns as f64;
@@ -522,6 +552,7 @@ pub fn run(ticks: u64, seeds: &[u64], arms: bool) {
         }
         moved.push(sum);
         theirs.push(cubes);
+        firms.push(firm);
     }
     if arms {
         let stat = |v: &[f64]| {
@@ -530,6 +561,21 @@ pub fn run(ticks: u64, seeds: &[u64], arms: bool) {
             let var = v.iter().map(|d| (d - mean).powi(2)).sum::<f64>() / (n - 1.0).max(1.0);
             (mean, (var / n).sqrt())
         };
+        for way in Way::ALL {
+            let [share, count, each] = std::array::from_fn(|k| {
+                stat(&firms.iter().map(|x| x[way as usize][k]).collect::<Vec<_>>())
+            });
+            println!(
+                "ARMS {} companies: {:.1}% of their worth (se {:.1}), {:.1} of them (se {:.1}), worth {:.0} each (se {:.0})",
+                way.name(),
+                share.0,
+                share.1,
+                count.0,
+                count.1,
+                each.0,
+                each.1
+            );
+        }
         for arm in Arm::ALL {
             let v: Vec<f64> = moved.iter().map(|m| m[arm as usize]).collect();
             let (mean, se) = stat(&v);

@@ -99,7 +99,8 @@ impl Mercs {
     fn of(g: &Galaxy) -> Mercs {
         let b = &g.books;
         let n = g.companies.len() as f64;
-        let ticks = b.trade[0].max(1.0);
+        let of = |k: usize| b.trade.iter().map(|t| t[k]).sum::<f64>();
+        let ticks = of(0).max(1.0);
         let crew = b.crew_ticks.max(1.0);
         let owed: f64 = g.debts.iter().map(|d| d.crystals as f64).sum();
         let capital: f64 = g
@@ -112,8 +113,8 @@ impl Mercs {
             companies: n,
             worth: (capital + owed) / n.max(1.0),
             profit: b.profit / ticks,
-            loot: b.trade[1] / ticks,
-            contracts: b.trade[2] / ticks,
+            loot: of(1) / ticks,
+            contracts: of(2) / ticks,
             pilots: (g.pool.len() + g.companies.iter().map(|c| c.pilots.len()).sum::<usize>())
                 as f64,
             employed: g.employment as f64,

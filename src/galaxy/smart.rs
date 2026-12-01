@@ -26,7 +26,11 @@
 //! **Companies.** A company raids for the most crystal for its time,
 //! judging a world by the pilots there to fly its hulls and not by the
 //! hulls. It lends what a realm's income clears, and moves its margin with
-//! demand.
+//! demand. Some companies are cracked (`merc::Way`): they look for a raid
+//! every tick, for any sum that beats the
+//! cost, reckoning the hulls they buy as still theirs after (and not
+//! charging realms for them); don't sail on spec; and pool their ships when
+//! there's no work, as upkeep is what kills a company.
 
 use super::merc::Plan;
 use super::realm::{Arm, NONE, Realm};
@@ -322,7 +326,9 @@ impl Galaxy {
     /// and at once as it's done with its last work,
     /// its crew still aboard.
     pub(crate) fn looks_for_raid(&self, co: &super::merc::Company) -> bool {
-        (co.idle_since == self.tick) || (self.tick + co.id as u64).is_multiple_of(RAID_LOOK)
+        co.way == super::merc::Way::Cracked
+            || (co.idle_since == self.tick)
+            || (self.tick + co.id as u64).is_multiple_of(RAID_LOOK)
     }
 }
 
@@ -340,6 +346,17 @@ pub(crate) const RAIDS: [(u32, u32); 10] = [
     (3000, 0),
     (3000, u32::MAX),
 ];
+
+/// A cracked company looks every tick, at more worlds and fewer
+/// kinds of force, and goes for any with at least this much in the vaults.
+pub(crate) const SCRAPS: f32 = 0.5;
+pub(crate) const CRACKED_LOOKS: usize = 40;
+/// Idle this many ticks, it pools with another, up to this many times what a
+/// company starts with; it splits at twice that.
+pub(crate) const POOL_AFTER: u64 = 60;
+pub(crate) const POOLED: f32 = 4.0;
+pub(crate) const CRACKED_RAIDS: [(u32, u32); 5] =
+    [(MIN_SEND, 0), (200, 3), (300, 0), (1000, 0), (3000, 0)];
 
 impl Galaxy {
     /// How open system `s` is to a raid: less the more pilots its realms

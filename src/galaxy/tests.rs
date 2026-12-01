@@ -1196,6 +1196,37 @@ fn vaults_fall_with_the_planet() {
     }
 }
 
+/// Idle, cracked companies pool their ships, and smart ones don't; both arms
+/// are there from the start, and pooling loses nothing but the fare.
+#[test]
+fn cracked_companies_pool() {
+    use super::merc::Way;
+    let mut g = small_war();
+    g.savings = 0.0;
+    // Too young to pool at first: all idle, none of them small or rich.
+    for c in &mut g.companies {
+        c.contract = None;
+        c.hulls = 0;
+        c.crystals = 100.0;
+        c.idle_since = g.tick;
+    }
+    let count = |g: &Galaxy, way| g.companies.iter().filter(|c| c.way == way).count();
+    let (smart, cracked) = (count(&g, Way::Smart), count(&g, Way::Cracked));
+    assert!(smart > 1 && cracked > 1, "{smart} and {cracked}");
+    g.split_and_join();
+    assert_eq!(count(&g, Way::Cracked), cracked);
+    g.tick += super::smart::POOL_AFTER;
+    g.split_and_join();
+    assert_eq!(count(&g, Way::Smart), smart);
+    assert!(count(&g, Way::Cracked) < cracked);
+    let most = super::smart::POOLED * g.rules.merc_capital;
+    let pooled = g.companies.iter().filter(|c| c.way == Way::Cracked);
+    assert!(pooled.clone().all(|c| c.crystals <= most));
+    let sum: f32 = pooled.map(|c| c.crystals).sum();
+    // (with no hulls, a ship's fare is all it costs)
+    assert!(sum > 0.0 && sum <= 100.0 * cracked as f32 + 0.1);
+}
+
 /// Companies raid for themselves, and give back every site they held.
 #[test]
 fn companies_raid_and_leave() {

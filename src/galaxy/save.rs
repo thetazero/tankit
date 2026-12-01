@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 use glam::Vec2;
 use serde::{Deserialize, Serialize};
 
-use super::merc::{Company, Contract, Debt, Pilot, Pricing, RULES};
+use super::merc::{Company, Contract, Debt, Pilot, Pricing, RULES, Way};
 use super::realm::{Arm, NONE, Realm};
 use super::{Galaxy, PEOPLES, REGION, Rules, SIDES, SiteKind};
 use crate::rng::Rng;
@@ -150,6 +150,9 @@ struct Saved {
 
 #[derive(Serialize, Deserialize)]
 struct SavedCompany {
+    /// Its way (an index into `Way::ALL`; older saves: by its id).
+    #[serde(default)]
+    way: Option<u8>,
     at: u32,
     crystals: f32,
     hulls: f32,
@@ -458,6 +461,7 @@ impl Galaxy {
                 self.companies
                     .iter()
                     .map(|c| SavedCompany {
+                        way: Some(c.way as u8),
                         at: c.at,
                         crystals: c.crystals,
                         hulls: c.hulls as f32,
@@ -718,6 +722,10 @@ impl Galaxy {
                         }
                     }
                     Company {
+                        way: c
+                            .way
+                            .and_then(|w| Way::ALL.get(w as usize).copied())
+                            .unwrap_or(Way::of(c.id)),
                         at: c.at,
                         crystals: c.crystals,
                         hulls: whole(c.hulls),
@@ -1256,6 +1264,7 @@ mod tests {
         );
         for (a, b) in g.companies.iter().zip(&back.companies) {
             assert_eq!((a.at, a.crystals, a.hulls), (b.at, b.crystals, b.hulls));
+            assert_eq!(a.way, b.way);
             assert_eq!(a.contract.map(|k| k.target), b.contract.map(|k| k.target));
             assert_eq!(
                 a.contract.map(|k| (k.field, k.defend)),

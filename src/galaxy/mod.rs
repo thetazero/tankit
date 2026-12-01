@@ -1258,7 +1258,7 @@ impl Galaxy {
                     .is_some_and(|k| k.target as usize == s && k.side as usize == RAID)
             }) {
                 c.crystals += loot;
-                self.books.trade[1] += loot as f64;
+                self.books.trade[c.way as usize][1] += loot as f64;
                 if let Some(k) = &mut c.contract {
                     k.loot += loot;
                 }

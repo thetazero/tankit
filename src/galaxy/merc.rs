@@ -188,9 +188,36 @@ impl Pilot {
     }
 }
 
+/// How a company runs its trade (see `smart`): each is one or the other, by
+/// its id, to see which fares better. One splitting off keeps its parent's
+/// way, and companies join their own kind first. All play by the same rules.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Way {
+    Smart,
+    /// Raids as often as it pays, however little, and doesn't sail on spec.
+    Cracked,
+}
+
+impl Way {
+    pub const ALL: [Way; 2] = [Way::Smart, Way::Cracked];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Way::Smart => "smart",
+            Way::Cracked => "cracked",
+        }
+    }
+
+    /// Company `id`'s, if it's nobody's child.
+    pub(crate) fn of(id: u32) -> Way {
+        Way::ALL[id as usize % Way::ALL.len()]
+    }
+}
+
 /// One free company: a ship.
 #[derive(Clone, Debug)]
 pub struct Company {
+    pub way: Way,
     /// The system its ship is over.
     pub at: u32,
     pub crystals: f32,
@@ -386,9 +413,9 @@ pub struct Books {
     pub founded: u64,
     /// What companies have made, all told.
     pub profit: f64,
-    /// All companies together: ticks lived, crystal raided,
+    /// Each way of running one, apart: ticks lived, crystal raided,
     /// paid by realms, spent setting out, on wages, and sailing for work.
-    pub trade: [f64; 6],
+    pub trade: [[f64; 6]; Way::ALL.len()],
     /// Voyages idle companies made to look for work.
     pub sailed: u64,
     /// Crystal companies paid their pilots: wages, and bonuses for kills;
@@ -551,6 +578,7 @@ impl Galaxy {
     fn new_company(&mut self, at: u32, crystals: f32, hulls: u32) -> usize {
         self.next_company += 1;
         self.companies.push(Company {
+            way: Way::of(self.next_company),
             at,
             crystals,
             hulls,
@@ -1021,12 +1049,17 @@ impl Galaxy {
         let losses = co.loss_rate * hulls as f32 * unit;
         let kills = co.kill_rate * wages * self.rules.kill_share;
         let up = 1.0 + co.margin;
+        // A cracked company doesn't charge for the hulls it expects to keep.
+        let kept = match co.way {
+            Way::Smart => 0.0,
+            Way::Cracked => bought as f32 * unit * (1.0 - co.loss_rate) * 0.5,
+        };
         Quote {
             company: c,
             hulls,
             bought,
             cost,
-            upfront: (cost + wages * fly as f32) * up,
+            upfront: (cost - kept + wages * fly as f32) * up,
             fly,
             rate: (wages + losses + kills) * up,
             wages,
@@ -1499,7 +1532,7 @@ impl Galaxy {
         realm.crystals -= pay;
         self.companies[c].crystals += pay;
         self.companies[c].earned += pay;
-        self.books.trade[2] += pay as f64;
+        self.books.trade[self.companies[c].way as usize][2] += pay as f64;
         self.books.repaid += pay as f64;
     }
 
@@ -1758,7 +1791,7 @@ impl Galaxy {
             // In demand, it asks more.
             co.margin = (co.margin * super::smart::MARGIN_UP).min(super::smart::MARGINS.1);
         }
-        self.books.trade[3] += q.cost as f64;
+        self.books.trade[co.way as usize][3] += q.cost as f64;
         // Its own hulls go in first; the rest stay aboard.
         let own = co.hulls.min(q.hulls - q.bought);
         co.hulls -= own;
@@ -1816,7 +1849,7 @@ impl Galaxy {
                 p.wallet += x;
                 co.crystals -= x;
             }
-            self.books.trade[0] += 1.0;
+            self.books.trade[co.way as usize][0] += 1.0;
             // The ship costs something to keep, working or not.
             co.crystals = (co.crystals - ship_upkeep).max(0.0);
             co.earned *= 1.0 - FADE;
@@ -1842,7 +1875,7 @@ impl Galaxy {
                 p.earning += EARN_FADE * p.wage;
                 p.idle = 0;
                 self.books.wages += p.wage as f64;
-                self.books.trade[4] += p.wage as f64;
+                self.books.trade[co.way as usize][4] += p.wage as f64;
                 paid += 1;
             }
             co.worked += paid.min(flying) as f32;
@@ -2004,10 +2037,10 @@ impl Galaxy {
         let pay = self.pay;
         // Worlds by what's in their vaults for their defenders, as far as
         // one can see.
-        let rich: Vec<(f32, usize)> = (0..self.systems.len())
+        let rich: Vec<(f32, f32, usize)> = (0..self.systems.len())
             .filter_map(|s| {
                 let x: f32 = self.vaults_of(s).iter().map(|v| v.crystals).sum();
-                (x > 5.0).then(|| (self.soft(s) * x, s))
+                (x > super::smart::SCRAPS).then(|| (self.soft(s) * x, x, s))
             })
             .collect();
         for c in 0..self.companies.len() {
@@ -2019,18 +2052,24 @@ impl Galaxy {
             {
                 continue;
             }
+            let cracked = co.way == Way::Cracked;
             let here = self.systems[co.at as usize].pos;
             // The best few in range, for what's there less the flight.
-            let load = self.voyage(300, FTL_RANGE) / FTL_RANGE;
+            let load = if cracked {
+                self.voyage(co.hulls.max(MIN_SEND), FTL_RANGE) / FTL_RANGE
+            } else {
+                self.voyage(300, FTL_RANGE) / FTL_RANGE
+            };
             let mut seen: Vec<(f32, usize)> = rich
                 .iter()
-                .filter(|&&(_, s)| {
+                .filter(|&&(_, x, _)| cracked || x > 5.0)
+                .filter(|&&(_, _, s)| {
                     let sys = &self.systems[s];
                     sys.hulls[super::RAID] == 0
                         && sys.held[super::RAID] == 0
                         && self.on_the_way(s, super::RAID).0 == 0.0
                 })
-                .filter_map(|&(x, s)| {
+                .filter_map(|&(x, _, s)| {
                     let d = self.systems[s].pos.distance_squared(here);
                     if d > self.rules.merc_range.powi(2) {
                         return None;
@@ -2041,7 +2080,12 @@ impl Galaxy {
                     (net > 0.0).then_some((net / time, s))
                 })
                 .collect();
-            let n = seen.len().min(super::smart::LOOKS);
+            let (looks, forces): (usize, &[(u32, u32)]) = if cracked {
+                (super::smart::CRACKED_LOOKS, &super::smart::CRACKED_RAIDS)
+            } else {
+                (super::smart::LOOKS, &super::smart::RAIDS)
+            };
+            let n = seen.len().min(looks);
             if n < seen.len() {
                 seen.select_nth_unstable_by(n, |a, b| b.0.total_cmp(&a.0));
                 seen.truncate(n);
@@ -2053,9 +2097,17 @@ impl Galaxy {
                 let none = super::realm::NONE;
                 let offers = self.offers(t, super::RAID, none, self.companies[c].at as usize);
                 let scene = self.scene(t, super::RAID, none);
-                for (size, train) in super::smart::RAIDS {
+                // The hulls it buys are still its own after, if they last.
+                let kept = |q: &Quote| {
+                    if cracked {
+                        q.bought as f32 * self.hull_rate
+                    } else {
+                        0.0
+                    }
+                };
+                for &(size, train) in forces {
                     let q = self.quote(c, size, &offers, (t, super::RAID), pay, train);
-                    if q.hulls < MIN_SEND || q.crew == 0 || q.cost + q.wages >= loot {
+                    if q.hulls < MIN_SEND || q.crew == 0 || q.cost + q.wages >= loot + kept(&q) {
                         far = far.max(if q.hulls < MIN_SEND || q.crew == 0 {
                             1
                         } else {
@@ -2078,7 +2130,7 @@ impl Galaxy {
                         far = far.max(2);
                         continue;
                     }
-                    let net = loot * fc.share.powi(2) - cost;
+                    let net = (loot + kept(&q)) * fc.share.powi(2) - cost;
                     far = far.max(3);
                     let net = net / (q.fly as f32 + ticks + super::smart::PAUSE);
                     if net > 0.0 && best.as_ref().is_none_or(|b| net > b.0) {
@@ -2132,7 +2184,7 @@ impl Galaxy {
             d.crystals -= pay;
             self.companies[c].crystals += pay;
             self.companies[c].earned += pay;
-            self.books.trade[2] += pay as f64;
+            self.books.trade[self.companies[c].way as usize][2] += pay as f64;
             self.books.repaid += pay as f64;
         }
         debts.retain(|d| d.crystals > 1e-3);
@@ -2325,7 +2377,11 @@ impl Galaxy {
         let n = self.companies.len();
         for c in 0..n {
             let co = self.companies[c].clone();
-            if co.contract.is_none() && co.capital(price) > self.rules.merc_split {
+            let most = match co.way {
+                Way::Smart => self.rules.merc_split,
+                Way::Cracked => 2.0 * super::smart::POOLED * self.rules.merc_capital,
+            };
+            if co.contract.is_none() && co.capital(price) > most {
                 let (crystals, hulls) = (co.crystals / 2.0, co.hulls / 2);
                 self.companies[c].crystals -= crystals;
                 self.companies[c].hulls -= hulls;
@@ -2337,6 +2393,7 @@ impl Galaxy {
                 }
                 self.companies[c].pilots = keep;
                 self.companies[new].pilots = go;
+                self.companies[new].way = co.way;
                 self.companies[new].margin = (co.margin * self.rng.range(0.8, 1.25)).max(0.0);
                 // Its pricing too, give or take a little.
                 self.companies[new].pricing = Pricing {
@@ -2380,15 +2437,29 @@ impl Galaxy {
         let mut gone = vec![false; self.companies.len()];
         for c in 0..self.companies.len() {
             let co = self.companies[c].clone();
-            if gone[c]
-                || co.contract.is_some()
-                || (co.capital(price) + self.lent(co.id)) >= self.rules.merc_join
-            {
+            if gone[c] || co.contract.is_some() {
+                continue;
+            }
+            let worth = co.capital(price) + self.lent(co.id);
+            let small = worth < self.rules.merc_join;
+            // A cracked one long without work pools with another like it, to
+            // keep one ship and not two, as long as they're not too rich.
+            let pools =
+                co.way == Way::Cracked && self.tick >= co.idle_since + super::smart::POOL_AFTER;
+            if !small && !pools {
                 continue;
             }
             let here = self.systems[co.at as usize].pos;
             let into = (0..self.companies.len())
                 .filter(|&o| o != c && !gone[o])
+                .filter(|&o| {
+                    let x = &self.companies[o];
+                    let with = worth + x.capital(price) + self.lent(x.id);
+                    small
+                        || (x.way == co.way
+                            && x.contract.is_none()
+                            && with <= super::smart::POOLED * self.rules.merc_capital)
+                })
                 .min_by(|&a, &b| {
                     let da = self.systems[self.companies[a].at as usize]
                         .pos
@@ -2396,7 +2467,8 @@ impl Galaxy {
                     let db = self.systems[self.companies[b].at as usize]
                         .pos
                         .distance(here);
-                    da.total_cmp(&db)
+                    let other = |o: usize| self.companies[o].way != co.way;
+                    other(a).cmp(&other(b)).then(da.total_cmp(&db))
                 });
             let Some(o) = into else { continue };
             let d = self.systems[self.companies[o].at as usize]
@@ -2447,7 +2519,10 @@ impl Galaxy {
         let mut went = 0;
         for c in 0..self.companies.len() {
             let co = self.companies[c].clone();
-            if co.contract.is_some() || self.tick < co.idle_since + self.rules.merc_idle as u64 {
+            if co.way == Way::Cracked
+                || co.contract.is_some()
+                || self.tick < co.idle_since + self.rules.merc_idle as u64
+            {
                 continue;
             }
             let here = self.systems[co.at as usize].pos;
@@ -2469,7 +2544,7 @@ impl Galaxy {
             self.books.sailing += fare as f64;
             let co = &mut self.companies[c];
             co.crystals -= fare;
-            self.books.trade[5] += fare as f64;
+            self.books.trade[co.way as usize][5] += fare as f64;
             co.at = to as u32;
             co.idle_since = self.tick + fly;
             self.books.sailed += 1;
