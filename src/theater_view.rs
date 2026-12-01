@@ -12,7 +12,8 @@
 //!
 //! The attackers' fleets (`fleets`) are in orbit, your ship among them when
 //! you're one; defending, it's down on the world and its name's under it. The
-//! hull bar over it all (`forces`) has your side on the left.
+//! hull bar over it all (`forces`) has your side on the left, and each
+//! side's pilots by its hulls.
 //!
 //! The scene (`SystemArt`, `scene`) and the marks over it (`draw`) share
 //! one layout and camera, worked out from the theater and the screen's
@@ -34,7 +35,7 @@ use crate::render::{Atmosphere, Camera, Particle, PointLight, Renderer, Scene};
 use crate::scene::project;
 use crate::ship_model;
 use crate::star::{ORDINARY, Star};
-use crate::ui::{Align, Hits, Painter, Rgba, design, theme, with_alpha};
+use crate::ui::{Align, Hits, Painter, Rgba, TextStyle, design, measure, theme, with_alpha};
 
 /// The fill behind the marks and labels: the black of space.
 const BG: Rgba = [0.025, 0.025, 0.03, 1.0];
@@ -1256,7 +1257,8 @@ fn worlds(
 /// The hull bar, along the top between `min` and `max`: your side's hulls
 /// from the left, its mercs' in amber, then everyone else's, up to the right.
 /// Against `before`, what's been lost since is a gap between them, and what
-/// each side's lost or gained is beside its count.
+/// each side's lost or gained is beside its count. Without `before`, each
+/// side's pilots are beside its hulls.
 fn forces(p: &mut Painter, t: &Theater, before: Option<[u32; SIDES]>, min: Vec2, max: Vec2) {
     let mut sides: Vec<usize> = (0..SIDES)
         .filter(|&f| t.hulls[f] > 0 || t.held[f] > 0 || before.is_some_and(|b| b[f] > 0))
@@ -1315,6 +1317,9 @@ fn forces(p: &mut Painter, t: &Theater, before: Option<[u32; SIDES]>, min: Vec2,
                 at.x += crate::ui::emblem::tagged(p, at, Faction::Company, &n, &amber, Align::Left);
                 at.x += gap;
             }
+            if before.is_none() {
+                pilots(p, at, t.pilots[f], &style, Align::Left);
+            }
             if let Some((text, style)) = change {
                 p.text(at, &text, &style, Align::Left);
             }
@@ -1325,9 +1330,38 @@ fn forces(p: &mut Painter, t: &Theater, before: Option<[u32; SIDES]>, min: Vec2,
                 at.x -= p.text(at, &text, &style, Align::Right) + gap;
             }
             let n = t.hulls[f].to_string();
-            crate::ui::emblem::tagged(p, at, side, &n, &style, Align::Right);
+            at.x -= crate::ui::emblem::tagged(p, at, side, &n, &style, Align::Right) + gap;
+            if before.is_none() {
+                pilots(p, at, t.pilots[f], &style, Align::Right);
+            }
         }
     }
+}
+
+/// A pilot's head and shoulders, then how many, laid out like `Painter::text`.
+fn pilots(p: &mut Painter, pos: Vec2, n: u32, style: &TextStyle, align: Align) {
+    let text = n.to_string();
+    let mark = crate::ui::emblem::mark_width(style);
+    let x = match align {
+        Align::Left => pos.x,
+        Align::Center => pos.x - (mark + measure(&text, style)) * 0.5,
+        Align::Right => pos.x - mark - measure(&text, style),
+    };
+    let k = style.size;
+    let c = Vec2::new(x + k * 0.5, pos.y + k * 0.5);
+    let arc = |at: Vec2, r: f32, from: f32, sweep: f32| -> Vec<Vec2> {
+        (0..=16)
+            .map(|i| from + sweep * i as f32 / 16.0)
+            .map(|a| at + Vec2::new(a.cos(), a.sin()) * r)
+            .collect()
+    };
+    let head = arc(c - Vec2::new(0.0, k * 0.27), k * 0.25, 0.0, TAU);
+    p.polyline(&head, 1.5, style.color);
+    let base = c + Vec2::new(0.0, k * 0.55);
+    let mut body = arc(base, k * 0.48, PI, PI);
+    body.push(body[0]);
+    p.polyline(&body, 1.5, style.color);
+    p.text(Vec2::new(x + mark, pos.y), &text, style, Align::Left);
 }
 
 /// What a contract's for, in caps.
@@ -1773,6 +1807,7 @@ mod tests {
             starlight: 1.0,
             mercs: [0; 5],
             hulls: [0; 5],
+            pilots: [0; 5],
             held: [0; 5],
             tiers: [0; 5],
             sites: Vec::new(),
