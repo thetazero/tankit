@@ -1165,6 +1165,7 @@ mod tests {
             lost: 21,
             own: Default::default(),
             loot: None,
+            ground: None,
         }];
         let text = serde_json::to_string(&g.saved(REGION * 0.3)).unwrap();
         let mut back = Galaxy::from_json(&text).unwrap();

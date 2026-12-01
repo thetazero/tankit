@@ -561,7 +561,12 @@ impl Menu {
             return;
         }
         if let Some(e) = ended.iter().rev().find(|e| (e.ship, e.signed) == key) {
-            self.card = Some((old.clone(), *e));
+            let mut t = old.clone();
+            // A raid that won: the world's still yours on its card (#729).
+            if let Some(ground) = e.ground {
+                ground.show(&mut t);
+            }
+            self.card = Some((t, *e));
         }
     }
 
@@ -2513,6 +2518,7 @@ mod tests {
             lost: 58,
             own: Own::default(),
             loot: None,
+            ground: None,
         };
         {
             let s = next.ship.as_mut().unwrap();
@@ -2576,6 +2582,7 @@ mod tests {
             lost: 12,
             own: Own::default(),
             loot: None,
+            ground: None,
         };
         let mut m = Menu::new();
         m.input(Nav::Select);
