@@ -1525,22 +1525,14 @@ impl Galaxy {
     /// Realm `r` (of side `f`), with `own` hulls to fight for system `t` with
     /// (to take it, or hold it: `defend`), hires whichever company does it
     /// the most good for its price, over `base`: what it expects without.
-    /// `plan` is how it'd fight alone, `start` ticks from now. Returns whether
+    /// `plan` is how it'd fight alone. Returns whether
     /// it did.
-    pub(crate) fn hire(
-        &mut self,
-        t: usize,
-        f: usize,
-        r: u32,
-        plan: Plan,
-        start: u64,
-        base: f32,
-    ) -> bool {
+    pub(crate) fn hire(&mut self, t: usize, f: usize, r: u32, plan: Plan, base: f32) -> bool {
         if self.ban == Some((r, t as u32)) {
             return false;
         }
         let defend = plan.defend;
-        let worth = self.prize(r, t, f, defend);
+        let worth = self.prize(t, f, defend);
         let realm = self.realms[r as usize];
         // Nothing left to gain by it.
         if worth <= 0.0 || base >= worth * 0.99 {
@@ -1591,7 +1583,7 @@ impl Galaxy {
                     continue;
                 }
                 let mercs = q.hulls as f32;
-                let merc_at = q.fly.saturating_sub(start) as f32;
+                let merc_at = q.fly as f32;
                 let with = Plan {
                     mercs,
                     crew: q.crew as f32,
@@ -1619,10 +1611,9 @@ impl Galaxy {
                 // As far as hires have lately come to what was expected of them.
                 let gain = fc.share * worth - fc.lost * realm.hull_worth - base;
                 let net = gain * self.hire_trust[defend as usize] - price;
-                // A smart realm wants a good deal, that it can pay for.
-                let dear = realm.arm.plans()
-                    && (net < super::smart::BARGAIN * price
-                        || owed + price > super::smart::AT_MOST * realm.crystals.max(0.0));
+                // It wants a good deal, that it can pay for.
+                let dear = (net < super::smart::BARGAIN * price
+                    || owed + price > super::smart::AT_MOST * realm.crystals.max(0.0));
                 if net <= 0.0 || dear {
                     self.books.dear += 1;
                     self.books.dear_gain += gain as f64;
