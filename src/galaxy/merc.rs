@@ -33,7 +33,7 @@
 //! **Looking for work.** An idle company sails to where realms have looked
 //! for one and found none, if a contract would likely pay the fare.
 
-use super::theater::{ENDED_KEPT, Ended, Outcome};
+use super::theater::{ENDED_KEPT, Ended, Outcome, Plundered};
 use super::{AT_WAR, FTL_RANGE, Galaxy, MIN_SEND, SIDES, SiteKind};
 use crate::economy::{PARTS, Part};
 use crate::sim::{HullKind, TurretKind};
@@ -1936,6 +1936,18 @@ impl Galaxy {
             .unwrap_or_default();
         let raid = k.side as usize == super::RAID;
         let loot = raid.then(|| (k.loot * self.cr_per_crystal()).round() as u32);
+        // (a raid's ground goes back as it leaves, after this)
+        let ground = (raid && outcome.won()).then(|| {
+            let held = |i: &usize| self.sites[*i].owner as usize == super::RAID;
+            let sites = self.site_range(k.target as usize).take(64);
+            Plundered {
+                system: k.target,
+                sites: (0..)
+                    .zip(sites)
+                    .filter(|(_, i)| held(i))
+                    .fold(0, |m, (n, _): (u32, _)| m | 1 << n),
+            }
+        });
         self.ended.push(Ended {
             ship: id,
             signed: k.signed,
@@ -1946,6 +1958,7 @@ impl Galaxy {
             lost: k.lost,
             own,
             loot,
+            ground,
         });
         let extra = self.ended.len().saturating_sub(ENDED_KEPT);
         self.ended.drain(..extra);
