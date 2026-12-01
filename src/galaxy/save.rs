@@ -78,6 +78,9 @@ struct Saved {
     /// (when taken), (chance lost new, old), hull rate, savings.
     #[serde(default)]
     taken_at: Vec<u64>,
+    /// Whose each system is (none in an older save).
+    #[serde(default)]
+    home: Vec<u8>,
     #[serde(default)]
     fought_at: Vec<u64>,
     #[serde(default)]
@@ -491,6 +494,7 @@ impl Galaxy {
             lessons: self.lessons.clone(),
             profit: Some((self.profit, self.worth_before)),
             taken_at: self.taken_at.clone(),
+            home: self.home.clone(),
             fought_at: self.fought_at.clone(),
             fleets: self.fleets.clone(),
             stashes: self.stashes.clone(),
@@ -821,6 +825,28 @@ impl Galaxy {
             }
             g.fill_vaults();
         }
+        let sides = s.home.iter().all(|&f| (f as usize) < SIDES);
+        let kept = s.home.len() == g.systems.len() && sides;
+        g.home = if kept {
+            s.home
+        } else {
+            // A save from before they were kept: where the side it started as
+            // has hulls but no site left, it's taken to be theirs yet, so
+            // a battle that was won then (#735) is over as it loads.
+            let first = std::mem::take(&mut g.home);
+            let mut homes = g.homes();
+            for (s, &f) in first.iter().enumerate() {
+                let sys = &g.systems[s];
+                let lost = (0..SIDES).any(|w| w != f as usize && sys.all_held(w));
+                if lost && sys.hulls[f as usize] > 0 {
+                    homes[s] = f;
+                }
+            }
+            homes
+        };
+        if !kept {
+            (0..g.systems.len()).for_each(|s| g.conquer(s));
+        }
         g.update_share();
         g.refresh();
         Ok(g)
@@ -1128,6 +1154,30 @@ mod tests {
         assert_eq!(owners(&again), owners(&old));
     }
 
+    /// Whose each system is, is kept; a save from before it was has a battle
+    /// won by then (#735) over as it loads.
+    #[test]
+    fn saves_keep_whose_systems_are() {
+        let mut g = Galaxy::warmed_by(3, 1);
+        let s = 0;
+        let old = g.home[s] as usize;
+        let w = (old + 1) % crate::galaxy::PEOPLES;
+        for i in g.site_range(s) {
+            g.win(s, i, w);
+        }
+        g.systems[s].hulls[old] = 500;
+        g.systems[s].hulls[w] = 500;
+        g.home[s] = w as u8;
+        let text = g.to_json();
+        let kept = Galaxy::from_json(&text).unwrap();
+        assert_eq!(kept.home, g.home);
+        let mut v: serde_json::Value = serde_json::from_str(&text).unwrap();
+        v.as_object_mut().unwrap().remove("home");
+        let older = Galaxy::from_json(&v.to_string()).unwrap();
+        assert_eq!(older.home[s] as usize, w);
+        assert_eq!(older.systems[s].hulls[old], 0);
+    }
+
     /// A save from before vaults gives each to whoever holds its planet.
     #[test]
     fn older_saves_get_vaults() {
@@ -1171,6 +1221,7 @@ mod tests {
             lost: 21,
             own: Default::default(),
             loot: None,
+            ground: None,
         }];
         let text = serde_json::to_string(&g.saved(REGION * 0.3)).unwrap();
         let mut back = Galaxy::from_json(&text).unwrap();

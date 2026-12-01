@@ -130,7 +130,7 @@ pub struct Job {
 /// How a contract ended (#414).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Outcome {
-    /// Succeeded: the system was taken, or (on a defense) the attack was repelled, or (plundering) its vaults emptied.
+    /// Succeeded: every site of the system was taken (plundering too), or (on a defense) the attack was repelled.
     Won,
     /// Failed a defense: the world was lost.
     Fell,
@@ -170,6 +170,32 @@ pub struct Ended {
     /// Plundering: what the company took, in CR.
     #[serde(default)]
     pub loot: Option<u32>,
+    /// Plundered: the ground it held as it won, before it gave it back.
+    #[serde(default)]
+    pub ground: Option<Plundered>,
+}
+
+/// The sites a raid held when it won, for the pages after it (#729): it
+/// hands them back as it leaves, the same tick.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Plundered {
+    pub system: u32,
+    /// Bit `k`: the system's `k`th site.
+    pub sites: u64,
+}
+
+impl Plundered {
+    /// `t` with the ground in the raiders' hands, if it's the same system.
+    pub fn show(self, t: &mut Theater) {
+        if t.system != self.system as usize {
+            return;
+        }
+        for (k, site) in t.sites.iter_mut().enumerate().take(64) {
+            if self.sites >> k & 1 == 1 {
+                site.owner = super::RAID;
+            }
+        }
+    }
 }
 
 /// How many finished contracts of the player's company to keep. More than
@@ -1262,17 +1288,6 @@ impl Galaxy {
     /// there began (`moves` start over then).
     pub fn tick_summary(&self, s: usize, employer: usize, owners: &[u8]) -> TickSummary {
         let sys = &self.systems[s];
-        let (a, b) = (sys.sites.0 as usize, sys.sites.1 as usize);
-        let flips = (a..b)
-            .filter_map(|i| {
-                let (site, was) = (&self.sites[i], *owners.get(i)?);
-                (site.owner != was).then(|| Flip {
-                    site: i,
-                    from: was as usize,
-                    to: site.owner as usize,
-                })
-            })
-            .collect();
         let row = |f, merc, now: u32, moves: super::Moves| SideChange {
             side: f,
             merc,
@@ -1312,6 +1327,25 @@ impl Galaxy {
         for site in &mut theater.sites {
             site.committed = false;
         }
+        // Your raid won this tick: as it was then, not as it left it (#729).
+        let won = self.ended.iter().rev().find(|e| e.tick == self.tick);
+        if employer == super::RAID
+            && let Some(ground) = won.and_then(|e| e.ground)
+        {
+            ground.show(&mut theater);
+        }
+        let flips = theater
+            .sites
+            .iter()
+            .filter_map(|site| {
+                let was = *owners.get(site.index)? as usize;
+                (site.owner != was).then_some(Flip {
+                    site: site.index,
+                    from: was,
+                    to: site.owner,
+                })
+            })
+            .collect();
         TickSummary {
             name: system_name(s),
             sides,

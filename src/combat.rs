@@ -295,6 +295,9 @@ const BEAM_FAR: f32 = 0.6;
 /// A beam bends onto an enemy this close (radians) to where it's aimed.
 const BEAM_ASSIST: f32 = 0.035;
 
+/// How fast Ithessar plasma flies, orbs and darts alike, m/s.
+const PLASMA_SPEED: f32 = 85.5;
+
 impl Gun {
     pub fn dps(&self) -> f32 {
         match self.action {
@@ -358,18 +361,18 @@ pub fn gun(kind: TurretKind) -> Gun {
             charge: 0.0,
             action: Action::Shell(cannon),
         },
-        // Ithessar: an orb of plasma charged in a crystal cradle. Slower than
-        // the darts, and it skips off walls and ground, a little weaker each
-        // time. Slow enough to dodge at range, so each one that lands hits
-        // hard. It flies about 129 m before it fades.
+        // Ithessar: an orb of plasma charged in a crystal cradle. It skips
+        // off walls and ground, a little weaker each time. Slow enough to
+        // dodge at range, so each one that lands hits hard. It flies about
+        // 129 m before it fades.
         TurretKind::Ammeth => Gun {
             damage: 48.0,
             reload: 1.2,
             spool: 0.0,
             charge: 0.0,
             action: Action::Shell(ShellSpec {
-                speed: 57.0,
-                life: 129.2 / 57.0,
+                speed: PLASMA_SPEED,
+                life: 129.2 / PLASMA_SPEED,
                 gravity: 0.0,
                 bounces: 3,
                 spread: 0.0,
@@ -384,8 +387,8 @@ pub fn gun(kind: TurretKind) -> Gun {
             spool: 1.1,
             charge: 0.0,
             action: Action::Shell(ShellSpec {
-                speed: 68.0,
-                life: 1.4,
+                speed: PLASMA_SPEED,
+                life: 95.2 / PLASMA_SPEED,
                 gravity: 0.0,
                 bounces: 0,
                 spread: 0.014,

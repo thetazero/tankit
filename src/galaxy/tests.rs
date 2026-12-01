@@ -1011,21 +1011,94 @@ fn tick_summary_keeps_hulls_back_aboard() {
         worth: 0.0,
         loot: 0.0,
     });
-    // Nothing left to take: the raid's over this tick.
-    for v in &mut g.vaults {
-        v.crystals = 0.0;
-    }
     g.clear_moves();
     let owners = g.owners();
     g.lose(s, f, 0, &[(id, 2)]);
+    // Every site taken: the raid's over this tick.
+    for i in g.site_range(s) {
+        g.win(s, i, f);
+    }
+    g.conquer(s);
     g.mercs();
     assert!(g.companies[0].contract.is_none(), "the raid's over");
+    let owner = g.systems[s].owner();
+    assert_ne!(owner, f, "the sites given back");
+    assert_eq!(g.home[s] as usize, owner);
     assert_eq!(g.companies[0].hulls, aboard + 997, "997 back aboard");
     assert_eq!(g.systems[s].hulls[f], 0);
     let t = g.tick_summary(s, f, &owners);
     assert_eq!(t.before()[f], 999);
     assert_eq!((t.at(0.0).hulls[f], t.at(60.0).hulls[f]), (999, 997));
     assert_eq!(t.at(60.0).mercs[f], 997);
+}
+
+/// A raid that wins gives its ground back as it leaves, but the pages after
+/// it show the world the raiders' (#729).
+#[test]
+fn a_won_raid_shows_the_world_as_the_raiders() {
+    for won in [true, false] {
+        let mut g = small_war();
+        for c in 1..g.companies.len() {
+            g.companies[c].contract = None;
+        }
+        let (s, f) = (0, super::RAID);
+        g.crew = Some(g.companies[0].id);
+        g.systems[s].hulls[f] = 9;
+        g.companies[0].contract = Some(super::merc::Contract {
+            realm: super::realm::NONE,
+            side: f as u8,
+            target: s as u32,
+            signed: g.tick,
+            upfront: 0.0,
+            rate: 0.0,
+            billed: 0.0,
+            wage: 0.0,
+            committed: if won { 9 } else { 99 },
+            field: 9,
+            inbound: 0,
+            arrives: g.tick,
+            lost: 0,
+            defend: false,
+            expected: 0.0,
+            expected_ticks: 0.0,
+            net: 0.0,
+            held: 0,
+            worth: 0.0,
+            loot: 0.0,
+        });
+        let owners = g.owners();
+        g.clear_moves();
+        // It takes the first world, all of it, and the vaults are empty (or not).
+        for i in g
+            .site_range(s)
+            .filter(|&i| g.sites[i].planet == 0)
+            .collect::<Vec<_>>()
+        {
+            let was = g.sites[i].owner as usize;
+            g.systems[s].held[was] -= 1;
+            g.systems[s].held[f] += 1;
+            g.sites[i].owner = f as u8;
+        }
+        for v in &mut g.vaults {
+            v.crystals = if won { 0.0 } else { 50.0 };
+        }
+        g.mercs();
+        assert!(g.site_range(s).all(|i| g.sites[i].owner as usize != f));
+        let t = g.tick_summary(s, f, &owners);
+        let mut card = g.theater_at(s, f);
+        let ground = g.ended.last().expect("it ended").ground;
+        assert_eq!(ground.is_some(), won);
+        if let Some(x) = ground {
+            x.show(&mut card);
+        }
+        for t in [t.at(60.0), card] {
+            for x in &t.sites {
+                assert_eq!(x.owner == f, won && x.planet == 0);
+            }
+        }
+        let taken = t.theater.sites.iter().filter(|x| x.planet == 0).count();
+        assert_eq!(t.flips.len(), if won { taken } else { 0 });
+    }
 }
 
 /// A side fires with no more hulls than it has pilots for, but loses
@@ -1196,6 +1269,8 @@ fn nobody_flying_is_nobody_fighting() {
     g.realms[r].pilots = 0;
     g.share_pilots();
     g.allot(None);
+    // (theirs already: taking it all forfeits nothing)
+    g.home[s] = other as u8;
     let held = g.systems[s].held[other];
     assert!(!g.targets(s, other).is_empty());
     assert!(!g.commits(s, other).is_empty(), "a battle, all the same");
@@ -1311,4 +1386,47 @@ fn riches_spread_by_chance() {
     assert!((crystals / n / 0.12 - 1.0).abs() < 0.04, "{}", crystals / n);
     assert!((hulls / n / 30.0 - 1.0).abs() < 0.04, "{}", hulls / n);
     assert!((made as f32 / n - 2.0).abs() < 0.15, "{}", made as f32 / n);
+}
+
+/// A system is won when a side takes its last site (#735), in a war or a
+/// raid alike: all its old side had there is forfeit. Short of that, or
+/// holding every site against invaders, nobody's won anything.
+#[test]
+fn a_system_is_won_with_its_last_site() {
+    for raid in [false, true] {
+        let mut g = Galaxy::with_size(1, 50, Vec2::splat(20.0), Rules::default());
+        crewed(&mut g);
+        let s = 0;
+        let old = g.systems[s].owner();
+        let w = if raid { RAID } else { (old + 1) % PEOPLES };
+        g.systems[s].hulls = [0; SIDES];
+        (g.systems[s].hulls[old], g.systems[s].hulls[w]) = (5000, 100);
+        g.systems[s].building[old] = 0.5;
+        let a = g.vault_at[s] as usize;
+        g.vaults[a].crystals = 7.0;
+        // Its holder has every site: the invaders fight on.
+        g.conquer(s);
+        assert_eq!(g.systems[s].hulls[w], 100);
+        let sites: Vec<usize> = g.site_range(s).collect();
+        for (n, &i) in sites.iter().enumerate() {
+            assert_eq!(g.systems[s].hulls[old], 5000, "{n} sites taken");
+            g.win(s, i, w);
+            g.conquer(s);
+        }
+        let sys = &g.systems[s];
+        assert!(sys.all_held(w));
+        assert_eq!((sys.hulls[old], sys.hulls[w]), (0, 100));
+        assert_eq!(sys.building[old], 0.0);
+        assert!(!sys.at_war());
+        assert_eq!(g.moves[s][old].lost, 5000);
+        assert!(raid && g.vaults[a].crystals == 0.0 || g.vaults[a].side as usize == w);
+        // It's the winner's now: the old side back, taking one site and
+        // losing it again, loses nothing more.
+        g.systems[s].hulls[old] = 300;
+        g.win(s, sites[0], old);
+        g.conquer(s);
+        g.win(s, sites[0], w);
+        g.conquer(s);
+        assert_eq!(g.systems[s].hulls[old], 300);
+    }
 }
