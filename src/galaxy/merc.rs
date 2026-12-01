@@ -1612,8 +1612,8 @@ impl Galaxy {
                 let gain = fc.share * worth - fc.lost * realm.hull_worth - base;
                 let net = gain * self.hire_trust[defend as usize] - price;
                 // It wants a good deal, that it can pay for.
-                let dear = (net < super::smart::BARGAIN * price
-                    || owed + price > super::smart::AT_MOST * realm.crystals.max(0.0));
+                let dear = net < super::smart::BARGAIN * price
+                    || owed + price > super::smart::AT_MOST * realm.crystals.max(0.0);
                 if net <= 0.0 || dear {
                     self.books.dear += 1;
                     self.books.dear_gain += gain as f64;

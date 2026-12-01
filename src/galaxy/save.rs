@@ -877,9 +877,19 @@ impl Galaxy {
                     })
             })
         };
-        while !hired(&g) {
+        for _ in 0..400 {
+            if hired(&g) {
+                break;
+            }
+            // Realms seldom hire: here, every other one is rich, and short of
+            // pilots of its own.
+            for r in g.realms.iter_mut().step_by(2) {
+                r.pilots = r.pilots.min(4);
+                r.crystals = r.crystals.max(500.0);
+            }
             g.step();
         }
+        assert!(hired(&g), "seed {seed}: nobody hired a company");
         // Only that work, so it's what's found, and nobody's hired against it.
         let best = (0..g.companies.len())
             .filter(|&c| {
