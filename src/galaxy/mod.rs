@@ -207,7 +207,7 @@ pub struct Rules {
     pub merc_split: f32,
     pub merc_join: f32,
     /// A realm puts this share of its crystal income into researching its
-    /// next gear tier (#438)...
+    /// next gear tier (#438; a shrewd one, some of its savings too)...
     pub research: f32,
     /// ... and a step costs this many crystals a system it holds, growing
     /// a step at a time as upgrades do (`economy::upgrade_cost`).
@@ -1154,6 +1154,9 @@ impl Galaxy {
             let study = self.rules.research * c.max(0.0);
             realm.research += study;
             let c = c - study;
+            let more = realm.invest(&self.rules);
+            realm.research += more;
+            realm.crystals -= more;
             if let Some(step) = crate::economy::upgrade_cost(realm.tier) {
                 let price = self.rules.research_price * realm.systems.max(1) as f32 * step as f32
                     / crate::economy::upgrade_cost(0).unwrap_or(1) as f32;

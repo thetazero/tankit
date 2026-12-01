@@ -408,6 +408,30 @@ fn realms_budget_for_pilots() {
     );
 }
 
+/// A shrewd realm puts savings into research, past what it keeps for its
+/// pilots and attacks; the others don't, nor does it once there's no more to
+/// research.
+#[test]
+fn shrewd_realms_invest_their_savings() {
+    let rules = Rules::default();
+    let mut r = realm::Realm {
+        arm: realm::Arm::Shrewd,
+        pilots: 20,
+        crystals: 300.0,
+        ..realm::Realm::new(0, 0, 0)
+    };
+    let all = r.invest(&rules);
+    assert!(0.0 < all && all < 300.0);
+    r.crystals = 30.0;
+    assert_eq!(r.invest(&rules), 0.0);
+    r.crystals = 300.0;
+    r.tier = crate::economy::MAX_LEVEL;
+    assert_eq!(r.invest(&rules), 0.0);
+    r.tier = 0;
+    r.arm = realm::Arm::Smart;
+    assert_eq!(r.invest(&rules), 0.0);
+}
+
 /// Only the Uthenn have realms after what they want, and what those want of
 /// a world is the cubes there and the cubes it'd make; none of its own.
 #[test]
