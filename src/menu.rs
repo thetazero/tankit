@@ -1750,6 +1750,7 @@ mod tests {
     fn theater(f: Faction) -> Option<Theater> {
         use crate::galaxy::{Galaxy, REGION, Rules, SYSTEMS};
         let mut g = Galaxy::with_size(3, SYSTEMS / 4, REGION * 0.5, Rules::default());
+        g.rules.spendthrift = true;
         for _ in 0..60 {
             g.step();
         }
@@ -2418,6 +2419,7 @@ mod tests {
         use crate::galaxy::theater::Shown;
         use crate::galaxy::{Galaxy, REGION, Rules, SYSTEMS};
         let mut g = Galaxy::with_size(3, SYSTEMS / 4, REGION * 0.5, Rules::default());
+        g.rules.spendthrift = true;
         for _ in 0..60 {
             g.step();
         }

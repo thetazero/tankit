@@ -1434,6 +1434,7 @@ mod tests {
 
     fn galaxy() -> Galaxy {
         let mut g = Galaxy::with_size(3, SYSTEMS / 4, REGION * 0.5, Rules::default());
+        g.rules.spendthrift = true;
         for _ in 0..60 {
             g.step();
         }

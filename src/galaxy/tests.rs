@@ -552,6 +552,7 @@ fn hire_companies(mut g: Galaxy) -> (f32, f32) {
 #[test]
 fn defenders_hire() {
     let mut g = small_war();
+    g.rules.spendthrift = true;
     // (It's a while before companies have much to hire out.)
     for _ in 0..450 {
         g.step();
@@ -681,6 +682,7 @@ fn idle_companies_go_where_theyre_wanted() {
 fn your_ended_contracts_are_kept() {
     use super::theater::{ENDED_KEPT, Outcome};
     let mut g = Galaxy::with_size(3, SYSTEMS / 4, REGION * 0.5, Rules::default());
+    g.rules.spendthrift = true;
     for _ in 0..60 {
         g.step();
     }

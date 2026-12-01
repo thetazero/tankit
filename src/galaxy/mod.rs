@@ -234,6 +234,10 @@ pub struct Rules {
     /// Share of a realm's pilots a tick who defect, when ships offer them
     /// more than their realm pays.
     pub defect: f32,
+    /// Tests: half the realms stay rich and short of pilots, so that
+    /// companies have raids and work.
+    #[cfg(test)]
+    pub spendthrift: bool,
 }
 
 impl Default for Rules {
@@ -272,6 +276,8 @@ impl Default for Rules {
             wage_cr: 100.0,
             kill_share: 0.1,
             defect: 0.01,
+            #[cfg(test)]
+            spendthrift: false,
         }
     }
 }
@@ -973,6 +979,13 @@ impl Galaxy {
     /// Run the whole galaxy forward one tick.
     /// `played`: a battle this tick that was played (see `step_played`).
     fn advance_tick(&mut self, played: Option<&battle::Played>) -> Option<battle::Settled> {
+        #[cfg(test)]
+        if self.rules.spendthrift {
+            for r in self.realms.iter_mut().step_by(2) {
+                r.pilots = r.pilots.min(4);
+                r.crystals = r.crystals.max(500.0);
+            }
+        }
         self.tick += 1;
         self.land();
         self.produce();

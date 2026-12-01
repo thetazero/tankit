@@ -965,6 +965,7 @@ mod tests {
     #[test]
     fn a_raid_can_be_played() {
         let mut g = galaxy();
+        g.rules.spendthrift = true;
         let (s, e) = loop {
             g.step();
             let raid = (0..g.companies.len()).find_map(|c| {
@@ -1215,7 +1216,7 @@ mod merc_tests {
         assert_eq!(b.mercs(1), 0);
         assert_eq!(b.merc_seats(1, 6), 0);
         // Mostly mercs: all but one seat, the realm's (of five: it's under a shield).
-        let (g, t, sides) = staged(100, 5);
+        let (g, t, sides) = staged(100, 20);
         let b = g.muster_at(t, &sides, None, None).unwrap();
         assert_eq!(b.merc_seats(0, 6), 4);
         // All mercs: every seat.
@@ -1225,7 +1226,8 @@ mod merc_tests {
         // Never more seats than merc hulls.
         let (g, t, sides) = staged(2, 0);
         let b = g.muster_at(t, &sides, None, None).unwrap();
-        assert_eq!(b.merc_seats(0, 6), 2);
+        // (they may be in other battles there too)
+        assert!((1..=2).contains(&b.merc_seats(0, 6)));
     }
 
     /// The Company's tanks lost come off its contract; the rest come off

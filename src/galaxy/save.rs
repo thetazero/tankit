@@ -877,15 +877,11 @@ impl Galaxy {
                     })
             })
         };
+        // Realms seldom hire as it is.
+        g.rules.spendthrift = true;
         for _ in 0..400 {
             if hired(&g) {
                 break;
-            }
-            // Realms seldom hire: here, every other one is rich, and short of
-            // pilots of its own.
-            for r in g.realms.iter_mut().step_by(2) {
-                r.pilots = r.pilots.min(4);
-                r.crystals = r.crystals.max(500.0);
             }
             g.step();
         }
