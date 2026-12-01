@@ -42,17 +42,20 @@ pub enum Arm {
     /// After what its people want (the Uthenn's only, so far:
     /// tungsten cubes).
     Wants,
+    /// After ground, by better gear: what it saves goes on research, and it
+    /// attacks whenever it can win.
+    Shrewd,
 }
 
 impl Arm {
-    pub const ALL: [Arm; 2] = [Arm::Smart, Arm::Wants];
+    pub const ALL: [Arm; 3] = [Arm::Smart, Arm::Wants, Arm::Shrewd];
 
     /// The arms of side `f`'s realms.
     pub fn of(f: usize) -> &'static [Arm] {
         if f == Faction::Uthenn.index() {
             &Arm::ALL
         } else {
-            &Arm::ALL[..1]
+            &[Arm::Smart, Arm::Shrewd]
         }
     }
 
@@ -60,6 +63,7 @@ impl Arm {
         match self {
             Arm::Smart => "smart",
             Arm::Wants => "wants",
+            Arm::Shrewd => "shrewd",
         }
     }
 

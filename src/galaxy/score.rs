@@ -8,8 +8,8 @@ use super::realm::{Arm, NONE};
 use super::{Galaxy, PEOPLES, REGION, Rules, SYSTEMS};
 use crate::faction::Faction;
 
-/// Turns that hand round one arm, or two, as often to everyone.
-const TURNS: usize = 2;
+/// Turns that hand round two arms, or three, as often to everyone.
+const TURNS: usize = 6;
 const ARMS: usize = Arm::ALL.len();
 
 /// What side `f`'s people want.
