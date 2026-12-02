@@ -20,6 +20,10 @@
 //! payroll and next attacks need; so the share of its budget that goes on
 //! research varies. It looks for an attack every tick, and wants ground.
 //!
+//! **Keen.** A keen realm is shrewd, but pays for the pilots its fights have
+//! lately had use for, and no more; and gets them from other realms, by paying a
+//! little more than they do, where that's cheaper than training.
+//!
 //! **Battles.** In a fight it picks the sites worth fighting for: all of them,
 //! shielded or not, with the pilots to fill the seats; else fewer, so its
 //! pilots aren't spread too thin.
@@ -49,6 +53,21 @@ const WANTS_PAYROLL: f32 = 0.35;
 const SHREWD_PAYROLL: f32 = 0.3;
 /// ... and the ticks it spreads its savings over, to pay for more.
 const RUNWAY: f32 = 80.0;
+/// A keen realm wants this many pilots for each seat it's had at once lately,
+/// so many to attack with, and so many a system.
+const KEEN_FIGHTS: f32 = 0.5;
+const KEEN_ATTACK: f32 = 24.0;
+const KEEN_GUARD: f32 = 0.25;
+/// The most of its income a keen realm's pilots may take.
+const KEEN_PAYROLL: f32 = 0.5;
+/// Share of the most seats it's had that a realm forgets a tick.
+const CREST_FADE: f32 = 0.01;
+/// How much over another realm's pay a keen one bids for its pilots, and the
+/// realms it asks a tick.
+const OUTBID: f32 = 1.05;
+const ASKS: usize = 8;
+/// The most a tick it adds to its payroll for one, against training them.
+const BID_SHARE: f32 = 0.1;
 /// (a shrewd one hardly does: they're for research, and attacks.)
 const SHREWD_RUNWAY: f32 = 1000.0;
 /// A shrewd realm puts this share a tick of its savings into research, over
@@ -64,15 +83,32 @@ impl Realm {
         let (payroll, runway) = match self.arm {
             Arm::Wants => (WANTS_PAYROLL, RUNWAY),
             Arm::Shrewd => (SHREWD_PAYROLL, SHREWD_RUNWAY),
+            Arm::Keen => (KEEN_PAYROLL, SHREWD_RUNWAY),
             Arm::Smart => (PAYROLL, RUNWAY),
         };
-        ((payroll * net + self.crystals.max(0.0) / runway) / self.pay(rules)) as u32
+        let most = ((payroll * net + self.crystals.max(0.0) / runway) / self.pay(rules)) as u32;
+        if self.arm == Arm::Keen {
+            most.min(self.need())
+        } else {
+            most
+        }
+    }
+
+    /// The pilots a keen realm wants: enough for the fights it's lately had,
+    /// for an attack, and a few for each system.
+    pub(crate) fn need(&self) -> u32 {
+        (KEEN_FIGHTS * self.crest + KEEN_ATTACK + KEEN_GUARD * self.systems as f32) as u32
+    }
+
+    /// Whether it plans as a shrewd realm does.
+    pub(crate) fn shrewd(&self) -> bool {
+        matches!(self.arm, Arm::Shrewd | Arm::Keen)
     }
 
     /// Crystal a shrewd realm puts into research this tick out of its
     /// savings, which would only wait in its vaults.
     pub(crate) fn invest(&self, rules: &Rules) -> f32 {
-        if self.arm != Arm::Shrewd || crate::economy::upgrade_cost(self.tier).is_none() {
+        if !self.shrewd() || crate::economy::upgrade_cost(self.tier).is_none() {
             return 0.0;
         }
         let keep = PAYDAYS * self.pilots as f32 * self.pay(rules) + WAR_CHEST;
@@ -85,7 +121,7 @@ impl Realm {
         let budget = self.crew_budget(rules);
         let open = budget.saturating_sub(self.pilots);
         if open > 0 {
-            let n = rules.train.min(open);
+            let n = rules.train.saturating_sub(self.poached).min(open);
             // (one tick's intake is all of one or all of the other, as anyone's)
             if free > 0 {
                 self.hired = n.min(free);
@@ -218,7 +254,7 @@ impl Galaxy {
         let idle = pilots - realm.seats_now - out;
         let keep = match realm.arm {
             Arm::Wants => WANTS_KEEP_BY,
-            Arm::Shrewd => SHREWD_KEEP_BY,
+            Arm::Shrewd | Arm::Keen => SHREWD_KEEP_BY,
             Arm::Smart => KEEP_BY,
         };
         let fund = realm.crystals - keep * pilots * realm.pay(&self.rules);
@@ -252,7 +288,7 @@ impl Galaxy {
             let wanted = self.wanted(r, t);
             prize += wanted;
             prize += match realm.arm {
-                Arm::Shrewd => SHREWD_LAND,
+                Arm::Shrewd | Arm::Keen => SHREWD_LAND,
                 _ => LAND,
             };
             if sys.pos.distance(seat) > self.rules.reach {
@@ -348,6 +384,64 @@ impl Galaxy {
                 arrives,
             });
             self.note_incoming(a.t as u32, f as u8, m, arrives);
+        }
+    }
+}
+
+impl Galaxy {
+    /// Keen realms short of pilots bid for other realms': a little over their
+    /// pay, which it then pays all its own, if that's cheaper than training.
+    /// A realm matches a bid as it would a ship's; else
+    /// those who'd defect do, and go straight to the bidder. They
+    /// count toward what it can take on in a tick.
+    pub(crate) fn poach(&mut self) {
+        for r in &mut self.realms {
+            r.poached = 0;
+            r.crest = (r.crest * (1.0 - CREST_FADE)).max(r.seats_now);
+        }
+        let start = self.rng.index(self.realms.len().max(1));
+        for i in 0..self.realms.len() {
+            let r = (start + i) % self.realms.len();
+            if self.realms[r].systems == 0 || self.realms[r].arm != Arm::Keen {
+                continue;
+            }
+            for _ in 0..ASKS {
+                let realm = self.realms[r];
+                let budget = realm.crew_budget(&self.rules);
+                let open = budget
+                    .saturating_sub(realm.pilots)
+                    .min(self.rules.train - realm.poached);
+                if open == 0 {
+                    break;
+                }
+                let e = self.rng.index(self.realms.len());
+                let them = self.realms[e];
+                if e == r || them.systems == 0 || them.pilots == 0 {
+                    continue;
+                }
+                let (pay, theirs) = (realm.pay(&self.rules), them.pay(&self.rules));
+                let bid = pay.max(theirs * OUTBID);
+                // Raising everyone's pay, against training one.
+                let dearer = (bid - pay) * (realm.pilots + 1) as f32;
+                let spare = realm.crystals - bid * (realm.pilots + open) as f32;
+                if dearer > open as f32 * self.rules.train_cost * BID_SHARE || spare < 0.0 {
+                    continue;
+                }
+                let lose = self.rules.defect * self.rules.train_cost;
+                if bid - theirs < lose && bid < them.pilot_worth {
+                    self.realms[e].wage = bid;
+                    continue;
+                }
+                let n = self.rng.binomial(them.pilots, self.rules.defect).min(open);
+                if n > 0 {
+                    self.realms[e].pilots -= n;
+                    let x = &mut self.realms[r];
+                    x.wage = bid;
+                    x.pilots += n;
+                    x.poached += n;
+                    self.books.poached += n as u64;
+                }
+            }
         }
     }
 }

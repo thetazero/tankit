@@ -428,6 +428,8 @@ pub struct Books {
     /// pool for good, or retired.
     pub left: u64,
     pub defected: u64,
+    /// Realm pilots who left for another realm.
+    pub poached: u64,
     pub hired: u64,
     pub quit: u64,
     pub retired: u64,
