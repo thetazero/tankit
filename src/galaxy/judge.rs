@@ -168,7 +168,7 @@ fn arms(g: &Galaxy) {
             income += r.income;
             tier += r.tier as f32 * r.systems as f32;
             fronts += r.fronts as f32;
-            broke += (r.crystals < 2.0 * r.pilots as f32 * r.pay(&g.rules)) as u32;
+            broke += (r.crystals < 2.0 * r.bill(&g.rules)) as u32;
         }
         let (mut hulls, mut owed) = (0.0f32, 0.0f32);
         for (s, sys) in g.systems.iter().enumerate() {
@@ -220,6 +220,7 @@ fn tweak(rules: &mut Rules) {
             "career" => rules.career = x,
             "ship_upkeep" => rules.ship_upkeep = x,
             "pilot_upkeep" => rules.pilot_upkeep = x,
+            "crowd" => rules.crowd = x,
             "sense" => rules.sense = x,
             "kill_share" => rules.kill_share = x,
             "merc_term" => rules.merc_term = x as u32,
@@ -441,7 +442,7 @@ pub fn run(ticks: u64, seeds: &[u64], arms: bool) {
     let mut theirs: Vec<[[f64; ARMS]; 4]> = Vec::new();
     for &seed in seeds {
         // (as often each, of two arms or three)
-        let turns = if arms { 12 } else { 1 };
+        let turns = if arms { 6 } else { 1 };
         let mut sum = [0.0; ARMS];
         let mut cubes = [[0.0; ARMS]; 4];
         for turn in 0..turns {

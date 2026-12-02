@@ -215,6 +215,10 @@ pub struct Rules {
     /// What a realm pays each pilot a tick when it's founded: it moves
     /// from there, up while it loses pilots and down while it doesn't.
     pub pilot_upkeep: f32,
+    /// A realm's pilots cost it more to keep the more it has: each its pay,
+    /// and that again by the square of their number over `crowd` times the
+    /// square root of its sites (0: never).
+    pub crowd: f32,
     /// Crystals a ship costs its company a tick.
     pub ship_upkeep: f32,
     /// Crystals it costs to train a pilot.
@@ -272,6 +276,7 @@ impl Default for Rules {
             research: 0.15,
             research_price: 1.2,
             pilot_upkeep: 0.02,
+            crowd: 1.5,
             ship_upkeep: 0.2,
             train_cost: 9.0,
             career: 0.002,

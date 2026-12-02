@@ -1,6 +1,7 @@
 //! How realms, and companies, run their war.
 //!
-//! **Pilots.** Fights go to whoever fills more seats, and crystal in a vault
+//! **Pilots.** The more a realm has, the more each costs it to keep
+//! (`Realm::bill`). Fights go to whoever fills more seats, and crystal in a vault
 //! only waits for someone to take it. So a realm budgets: it keeps as
 //! many pilots as its income and a share of its savings pay for, whatever
 //! its last fights showed, and lets them go only when the budget's short.
@@ -41,9 +42,8 @@ use super::merc::Plan;
 use super::realm::{Arm, NONE, Realm};
 use super::{FTL_RANGE, Fleet, Galaxy, MIN_SEND, Rules, SIDES, SiteKind};
 
-/// Share of its income a realm's payroll may take for good...
-const PAYROLL: f32 = 0.6;
-/// (less for one after what its people want: the rest goes on conquest.)
+/// Share of its income the payroll of a realm after what its people want may
+/// take for good (the rest goes on conquest)...
 const WANTS_PAYROLL: f32 = 0.35;
 /// (and a shrewd one's: its pilots fly better gear, so it needs fewer.)
 const SHREWD_PAYROLL: f32 = 0.3;
@@ -80,9 +80,8 @@ impl Realm {
             Arm::Wants => (WANTS_PAYROLL, RUNWAY),
             Arm::Shrewd => (SHREWD_PAYROLL, SHREWD_RUNWAY),
             Arm::Keen => (KEEN_PAYROLL, SHREWD_RUNWAY),
-            Arm::Smart => (PAYROLL, RUNWAY),
         };
-        let most = ((payroll * net + self.crystals.max(0.0) / runway) / self.pay(rules)) as u32;
+        let most = self.affords(payroll * net + self.crystals.max(0.0) / runway, rules);
         if self.arm == Arm::Keen {
             most.min(self.need())
         } else {
@@ -107,7 +106,7 @@ impl Realm {
         if !self.shrewd() || crate::economy::upgrade_cost(self.tier).is_none() {
             return 0.0;
         }
-        let keep = PAYDAYS * self.pilots as f32 * self.pay(rules) + WAR_CHEST;
+        let keep = PAYDAYS * self.bill(rules) + WAR_CHEST;
         INVEST * (self.crystals - keep).max(0.0)
     }
 
@@ -208,10 +207,7 @@ impl Galaxy {
     pub(crate) fn campaigns(&mut self, f: usize) {
         for r in 0..self.realms.len() {
             let realm = &self.realms[r];
-            if realm.faction as usize != f
-                || realm.systems == 0
-                || (realm.arm == Arm::Smart && !(self.tick + r as u64).is_multiple_of(3))
-            {
+            if realm.faction as usize != f || realm.systems == 0 {
                 continue;
             }
             let (best, rich) = self.best_attack(f, r as u32);
@@ -251,10 +247,11 @@ impl Galaxy {
         let keep = match realm.arm {
             Arm::Wants => WANTS_KEEP_BY,
             Arm::Shrewd | Arm::Keen => SHREWD_KEEP_BY,
-            Arm::Smart => KEEP_BY,
         };
-        let fund = realm.crystals - keep * pilots * realm.pay(&self.rules);
-        if idle < self.rules.seats || fund <= 0.0 {
+        let fund = realm.crystals - keep * realm.bill(&self.rules);
+        let able = idle >= self.rules.seats && fund > 0.0;
+        // (with no pilots to spare, it may yet hire)
+        if !able && realm.crystals <= 0.0 {
             return (None, Vec::new());
         }
         let mut near: Vec<usize> = Vec::new();
@@ -285,7 +282,7 @@ impl Galaxy {
             prize += wanted;
             prize += match realm.arm {
                 Arm::Shrewd | Arm::Keen => SHREWD_LAND,
-                _ => LAND,
+                Arm::Wants => LAND,
             };
             if sys.pos.distance(seat) > self.rules.reach {
                 prize *= 0.5;
@@ -302,7 +299,7 @@ impl Galaxy {
             let all: u32 = pool.iter().map(|p| p.1).sum();
             let scene = self.scene(t, f, r);
             for size in FORCES {
-                if size > all {
+                if size > all || !able {
                     break;
                 }
                 // The nearest go.
@@ -510,7 +507,7 @@ impl Galaxy {
     /// instalments: all it can; but a realm keeps its pilots' pay by it.
     pub(crate) fn down_payment(&self, r: u32, bill: f32) -> f32 {
         let realm = &self.realms[r as usize];
-        let keep = KEEP_BY * realm.pilots as f32 * realm.pay(&self.rules);
+        let keep = KEEP_BY * realm.bill(&self.rules);
         bill.min((realm.crystals - keep).max(0.0))
     }
 
