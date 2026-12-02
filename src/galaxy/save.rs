@@ -348,9 +348,9 @@ struct SavedRealm {
     /// What it pays each.
     #[serde(default)]
     wage: f32,
-    /// Its arm: 4 for shrewd, 3 for one after what its people want, 2 for smart (0 and
-    /// 1 were others, gone: smart now). Saves from before arms have none:
-    /// each gets one of its people's.
+    /// Its arm: 5 for keen, 4 for shrewd, 3 for one after what its people
+    /// want (lower ones are gone: shrewd now). Saves from before arms have
+    /// none: each gets one of its people's.
     #[serde(default)]
     arm: Option<u8>,
     #[serde(default)]
@@ -443,7 +443,6 @@ impl Galaxy {
                     pilots: Some(r.pilots),
                     wage: r.wage,
                     arm: Some(match r.arm {
-                        Arm::Smart => 2,
                         Arm::Wants => 3,
                         Arm::Shrewd => 4,
                         Arm::Keen => 5,
@@ -604,7 +603,8 @@ impl Galaxy {
                     Some(3) => Arm::Wants,
                     Some(4) => Arm::Shrewd,
                     Some(5) => Arm::Keen,
-                    Some(_) => Arm::Smart,
+                    // (arms since dropped)
+                    Some(_) => Arm::Shrewd,
                     None => Arm::draw(r.faction as usize, &mut Rng::new(0xA_2B ^ i as u64)),
                 },
                 fronts: r.fronts,

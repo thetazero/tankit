@@ -388,9 +388,10 @@ fn realms_keep_their_arm() {
 fn realms_budget_for_pilots() {
     let rules = Rules::default();
     let mut r = realm::Realm {
-        arm: realm::Arm::Smart,
+        arm: realm::Arm::Shrewd,
         income: 4.0,
         crystals: 300.0,
+        sites: 400,
         ..realm::Realm::new(0, 0, 0)
     };
     for _ in 0..400 {
@@ -402,7 +403,7 @@ fn realms_budget_for_pilots() {
     }
     let budget = r.crew_budget(&rules);
     assert!(
-        r.pilots > 60 && r.pilots <= budget + budget / 5,
+        r.pilots > 20 && r.pilots <= budget + budget / 5,
         "{} of {budget}",
         r.pilots
     );
@@ -417,6 +418,7 @@ fn shrewd_realms_invest_their_savings() {
     let mut r = realm::Realm {
         arm: realm::Arm::Shrewd,
         pilots: 20,
+        sites: 400,
         crystals: 300.0,
         ..realm::Realm::new(0, 0, 0)
     };
@@ -428,8 +430,28 @@ fn shrewd_realms_invest_their_savings() {
     r.tier = crate::economy::MAX_LEVEL;
     assert_eq!(r.invest(&rules), 0.0);
     r.tier = 0;
-    r.arm = realm::Arm::Smart;
+    r.arm = realm::Arm::Wants;
     assert_eq!(r.invest(&rules), 0.0);
+}
+
+/// The more pilots a realm has, the more each costs it: more sites make for
+/// cheaper ones, though not in step; and it can keep no more than it can pay.
+#[test]
+fn crowds_of_pilots_cost_more() {
+    let rules = Rules::default();
+    let mut r = realm::Realm {
+        sites: 100,
+        ..realm::Realm::new(0, 0, 0)
+    };
+    let each = |r: &realm::Realm, n: f32| r.bill_for(n, &rules) / n;
+    assert!((each(&r, 1.0) / r.pay(&rules) - 1.0).abs() < 0.01);
+    assert!(each(&r, 60.0) > 3.0 * each(&r, 15.0));
+    let n = r.affords(1.0, &rules);
+    assert!(r.bill_for(n as f32, &rules) <= 1.0);
+    assert!(r.bill_for(n as f32 + 1.0, &rules) > 1.0);
+    r.sites = 400;
+    let more = r.affords(1.0, &rules);
+    assert!(n < more && more < 4 * n, "{n} then {more}");
 }
 
 /// A keen realm keeps pilots by the seats it's had to fill, not by what it
@@ -441,6 +463,7 @@ fn keen_realms_hire_by_need() {
         arm: realm::Arm::Keen,
         income: 100.0,
         systems: 20,
+        sites: 4000,
         ..realm::Realm::new(0, 0, 0)
     };
     let quiet = r.crew_budget(&rules);
@@ -460,7 +483,7 @@ fn keen_realms_poach() {
     let mut g = small_war();
     let keen = g.living().find(|(_, r)| r.pilots > 0).unwrap().0;
     for (i, r) in g.realms.iter_mut().enumerate() {
-        r.arm = if i == keen { Arm::Keen } else { Arm::Smart };
+        r.arm = if i == keen { Arm::Keen } else { Arm::Shrewd };
         (r.pilots, r.wage, r.pilot_worth) = (400, 0.02, 0.0);
     }
     let r = &mut g.realms[keen];
@@ -496,7 +519,7 @@ fn uthenn_realms_want_cubes() {
     let theirs = (0..g.systems.len())
         .find(|&s| g.systems[s].owner() != f)
         .unwrap();
-    g.realms[r].arm = Arm::Smart;
+    g.realms[r].arm = Arm::Shrewd;
     assert_eq!(g.wanted(r as u32, theirs), 0.0);
     g.realms[r].arm = Arm::Wants;
     assert_eq!(g.wanted(r as u32, mine), 0.0);
@@ -507,7 +530,7 @@ fn uthenn_realms_want_cubes() {
     assert!(0.0 < none && none < some);
     // Nor what it would pay to help or hold it: that is crystal's.
     let pays = g.prize(theirs, f, false);
-    g.realms[r].arm = Arm::Smart;
+    g.realms[r].arm = Arm::Shrewd;
     assert_eq!(pays, g.prize(theirs, f, false));
 }
 
@@ -1197,7 +1220,7 @@ fn pilots_cap_fire_not_losses() {
 fn realms_pay_and_train_pilots() {
     let rules = Rules::default();
     let mut r = super::realm::Realm::new(0, 0, 0);
-    (r.crystals, r.income) = (100.0, 4.0);
+    (r.crystals, r.income, r.sites) = (100.0, 4.0, 400);
     assert_eq!(r.keep_pilots(&rules, 0, 0), 0);
     assert_eq!(r.pilots, rules.train);
     let spent = 100.0 - r.crystals;
@@ -1214,11 +1237,7 @@ fn realms_pay_and_train_pilots() {
     // Broke, it keeps only those it can pay.
     (r.pilots, r.crystals) = (50, 0.1);
     r.keep_pilots(&rules, 0, 0);
-    assert!(
-        r.pilots as f32 * r.pay(&rules) <= 0.1 + 1e-3,
-        "{}",
-        r.pilots
-    );
+    assert!(r.bill(&rules) <= 0.1 + 1e-3, "{}", r.pilots);
 }
 
 /// A vault changes hands only with the whole planet: its crystal goes with
