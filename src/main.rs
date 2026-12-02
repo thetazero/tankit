@@ -99,7 +99,7 @@ tankit [OPTIONS]
   --galaxy <ticks>        run the galaxy's forever war on its own (from --seed) for that many ticks,
                           print each faction's share and how long a tick takes; with --shot,
                           save a chart of the run there
-  --score <ticks> <seeds> [quick]
+  --score <ticks> <seeds> [quick|capitals]
                           how everyone in the war does by what they're after (profit, and
                           what each people wants), realms by arm; quick runs each galaxy once
   --improve <faction>     (with --arena) that side's bots run the current brain
@@ -1060,7 +1060,10 @@ fn parse_args() -> Result<Args> {
                     .split(',')
                     .map(|x| x.parse())
                     .collect::<Result<_, _>>()?;
-                galaxy::score::run(ticks, &seeds, args.next().as_deref() == Some("quick"));
+                match args.next().as_deref() {
+                    Some("capitals") => galaxy::score::capitals(ticks, &seeds),
+                    how => galaxy::score::run(ticks, &seeds, how == Some("quick")),
+                }
                 std::process::exit(0);
             }
             "--judge" => {

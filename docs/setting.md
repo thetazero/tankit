@@ -163,6 +163,11 @@ by, until a world has two of them.
   them: in their cities a piece of the sun, drawn down, feeds the rivers.
   They'll fight like mad over a system of dead rocks.
 
+**Capitals.** Two of the peoples have a capital: the greatest of their realms.
+It doesn't rule the others; news still crosses the stars too slowly. But they
+pay it dues, and it pays toward the wars that get its people what they want.
+If it falls, the next greatest takes its place.
+
 ## Emblems
 
 Each side has an emblem, drawn in the HUD's hairlines next to its name

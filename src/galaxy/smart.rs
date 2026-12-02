@@ -210,6 +210,10 @@ impl Galaxy {
             if realm.faction as usize != f || realm.systems == 0 {
                 continue;
             }
+            // Its capital pays first, if its people have one.
+            let back = self.backing(f);
+            let had = self.realms[r].crystals;
+            self.realms[r].crystals += back;
             let (best, rich) = self.best_attack(f, r as u32);
             if let Some(a) = best {
                 self.launch(f, r as u32, &a);
@@ -219,6 +223,14 @@ impl Galaxy {
                     if self.hire(t, f, r as u32, Plan::default(), 0.0) {
                         break;
                     }
+                }
+            }
+            if back > 0.0 {
+                let x = &mut self.realms[r];
+                let spent = (had + back - x.crystals).clamp(0.0, back);
+                x.crystals -= back - spent;
+                if let Some(c) = &mut self.capitals[f] {
+                    c.coffers -= spent;
                 }
             }
         }
@@ -284,6 +296,8 @@ impl Galaxy {
                 Arm::Shrewd | Arm::Keen => SHREWD_LAND,
                 Arm::Wants => LAND,
             };
+            // Its capital would rather it had what its people want.
+            let lure = self.steer(f, t);
             if sys.pos.distance(seat) > self.rules.reach {
                 prize *= 0.5;
             }
@@ -336,9 +350,10 @@ impl Galaxy {
                 } else {
                     score
                 };
-                // Of those worth what they cost, it's after what it wants.
+                // Of those worth what they cost, it's after what it wants, and
+                // its capital does.
                 let score = if score > 0.0 {
-                    score * (1.0 + WANT * wanted / prize.max(1.0))
+                    lure * score * (1.0 + WANT * wanted / prize.max(1.0))
                 } else {
                     score
                 };

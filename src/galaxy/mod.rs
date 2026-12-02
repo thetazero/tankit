@@ -87,6 +87,7 @@
 //! what a realm takes far from its seat breaks away, poor, as a realm of its own.
 
 pub mod battle;
+pub mod capital;
 pub mod chart;
 pub mod cubes;
 pub mod judge;
@@ -467,6 +468,11 @@ pub struct Fleet {
 pub struct Galaxy {
     /// A hire (realm, system) that isn't to happen (`judge`).
     pub(crate) ban: Option<(u32, u32)>,
+    /// The peoples that have a capital, and their capitals (see `capital`).
+    pub(crate) has_capital: [bool; PEOPLES],
+    pub(crate) capitals: [Option<capital::Capital>; PEOPLES],
+    /// What's ordinary of each people's want (`capital`).
+    pub(crate) ordinary: [f32; PEOPLES],
     /// What it was generated from (the layout of systems and sites).
     pub seed: u64,
     pub systems: Vec<System>,
@@ -799,6 +805,9 @@ impl Galaxy {
             vault_at: Vec::new(),
             profit: 0.0,
             ban: None,
+            has_capital: [false; PEOPLES],
+            capitals: [None; PEOPLES],
+            ordinary: [1.0; PEOPLES],
             job_worth: 5.0,
             hire_trust: [1.0; 2],
             lessons: Vec::new(),
@@ -844,6 +853,8 @@ impl Galaxy {
         }
         g.home = g.homes();
         g.form_realms();
+        g.draw_capitals();
+        g.reckon_ordinary();
         g.fill_vaults();
         (g.splits, g.merges) = (0, 0);
         g.found_companies();
@@ -1149,6 +1160,7 @@ impl Galaxy {
             }
         }
         self.poach();
+        self.seat_capitals();
         for (r, c) in crystals.into_iter().enumerate() {
             let retired = self.rng.binomial(self.realms[r].pilots, self.rules.career);
             // What they saved, as a merc's: their pay over a career.
@@ -1160,6 +1172,13 @@ impl Galaxy {
             let study = self.rules.research * c.max(0.0);
             realm.research += study;
             let c = c - study;
+            let mut due = 0.0;
+            let f = realm.faction as usize;
+            if let Some(cap) = &mut self.capitals[f] {
+                due = cap.rate * c.max(0.0);
+                cap.coffers += due;
+            }
+            let c = c - due;
             let more = realm.invest(&self.rules);
             realm.research += more;
             realm.crystals -= more;
@@ -1172,7 +1191,7 @@ impl Galaxy {
                 }
             }
             realm.crystals = (realm.crystals + c).max(0.0);
-            realm.income = c + study;
+            realm.income = c + study + due;
             let left = realm.keep_pilots(&self.rules, retired, self.pool.len() as u32);
             let hired = std::mem::take(&mut self.realms[r].hired);
             let n = self.pool.len().saturating_sub(hired as usize);
