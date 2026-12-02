@@ -476,7 +476,7 @@ pub fn run(ticks: u64, seeds: &[u64], arms: bool) {
                 r.arm = arms[(at + turn) % arms.len()];
             }
             for c in &mut g.companies {
-                c.way = Way::ALL[(c.way as usize + turn) % WAYS];
+                c.way = Way::ALL[(c.way as usize + turn / ARMS) % WAYS];
             }
             let t0 = std::time::Instant::now();
             let (mut last, mut was, mut at) = (g.books, 0.0, 0);
