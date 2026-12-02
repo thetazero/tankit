@@ -1074,6 +1074,7 @@ fn parse_args() -> Result<Args> {
                     .collect::<Result<_, _>>()?;
                 match args.next().as_deref() {
                     Some("replay") => galaxy::judge::replay(&seeds),
+                    Some("pricing") => galaxy::judge::pricing(&seeds),
                     arms => galaxy::judge::run(ticks, &seeds, arms.is_some()),
                 }
                 std::process::exit(0);

@@ -549,3 +549,128 @@ pub fn run(ticks: u64, seeds: &[u64], arms: bool) {
         }
     }
 }
+
+const WHYS: [&str; 8] = ["", "adds nothing even free", "dearer than it's worth", "company can't fund it", "realm's credit short", "wants twice its money", "over half its purse", "hired"];
+
+/// Who misprices: offers turned down, why, and a sample forced and replayed.
+pub fn pricing(seeds: &[u64]) {
+    const AFTER: u64 = 90;
+    const DICE: u64 = 3;
+    let mut all: Vec<super::merc::Look> = Vec::new();
+    let mut rows: Vec<(super::merc::Look, f64, f64, f64, f64)> = Vec::new();
+    for &seed in seeds {
+        let mut g = Galaxy::with_size(seed, SYSTEMS, REGION, Rules::default());
+        let mut rng = crate::rng::Rng::new(seed ^ 77);
+        while g.tick < 700 {
+            let study = g.tick >= 60 && g.tick % 6 == 0;
+            if !study { g.tick_once(); continue; }
+            let pre = g.clone();
+            g.probe = Some(Vec::new());
+            g.tick_once();
+            let looks = g.probe.take().unwrap();
+            all.extend(&looks);
+            // Two each of those a price could have made, or that were near it.
+            let idx: Vec<usize> = (0..looks.len()).filter(|&i| looks[i].defend && looks[i].why != 7).collect();
+            if idx.is_empty() { continue; }
+            for _ in 0..2 {
+                let l = looks[idx[rng.index(idx.len())]];
+                let (mut worth, mut charged, mut profit, mut sites) = (0.0, 0.0, 0.0, 0.0);
+                let mut ok = true;
+                for dice in 0..DICE {
+                    let (mut a, mut b) = (pre.clone(), pre.clone());
+                    a.force = Some(l);
+                    b.ban = Some((l.r, l.t));
+                    let id = pre.companies.get(l.company).map(|c| c.id);
+                    a.tick_once();
+                    b.tick_once();
+                    if a.force.is_some() { ok = false; break; }
+                    a.ban = b.ban;
+                    // (what it lent itself to fund the job)
+                    let lent = 0.0f64;
+                    let signed = a.companies.iter().find(|c| Some(c.id) == id).and_then(|c| c.contract);
+                    let Some(k) = signed else { ok = false; break; };
+                    let mut bill = (k.upfront + k.billed) as f64;
+                    for g in [&mut a, &mut b] {
+                        g.rng = crate::rng::Rng::from_state((seed << 20) ^ (g.tick << 4) ^ dice | 1);
+                    }
+                    for _ in 0..AFTER {
+                        a.tick_once();
+                        b.tick_once();
+                        if let Some(n) = a.companies.iter().find(|c| Some(c.id) == id).and_then(|c| c.contract)
+                            && n.signed == k.signed && n.target == k.target { bill = (n.upfront + n.billed) as f64; }
+                    }
+                    let hold = pre.hold_for().max(100.0) as f64;
+                    worth += (worth_at(&a, l.r, hold, &pre) - worth_at(&b, l.r, hold, &pre)) / DICE as f64;
+                    charged += bill / DICE as f64;
+                    sites += (a.systems[l.t as usize].held[l.f as usize] as f64 - b.systems[l.t as usize].held[l.f as usize] as f64) / DICE as f64;
+                    let cap = |g: &Galaxy| {
+                        let owed: f64 = g.debts.iter().filter(|d| Some(d.company) == id).map(|d| d.crystals as f64).sum();
+                        g.companies.iter().find(|c| Some(c.id) == id).map_or(0.0, |c| c.capital(g.hull_rate) as f64) + owed
+                    };
+                    let co = &pre.companies[l.company];
+                    let topped = ((l.hulls_cost + l.wages - co.crystals) as f64).max(0.0);
+                    profit += (cap(&a) - cap(&b) - topped - lent) / DICE as f64;
+                }
+                if ok { rows.push((l, worth, charged, profit, sites)); }
+            }
+            eprintln!("seed {seed} t{} replays {}", g.tick, rows.len());
+        }
+    }
+    let pass = |l: &super::merc::Look, land: f32, times: f32| {
+        let gain = l.gain + (l.gain / l.worth.max(1e-3)).clamp(0.0, 1.0) * land;
+        gain - l.price > times * l.price
+    };
+    let at: Vec<_> = all.iter().filter(|l| !l.defend).collect();
+    for land in [0.0, 300.0] { for times in [0.0, 1.0] {
+        let n = at.iter().filter(|l| pass(l, land, times) && l.why != 3 && l.why != 4).count();
+        println!("ATTACK offers worth it with ground at {land}, net over {times} x price: {n} of {}", at.len());
+    } }
+    for defend in [false, true] {
+        let some: Vec<_> = all.iter().filter(|l| l.defend == defend).collect();
+        println!("{}: {} looks with an offer", if defend { "DEFENSES" } else { "ATTACKS" }, some.len());
+        for w in 1..8u8 {
+            let v: Vec<_> = some.iter().filter(|l| l.why == w).collect();
+            let m = |h: &dyn Fn(&super::merc::Look) -> f32| mid(v.iter().map(|l| h(l)).collect(), 0.5);
+            println!("  {:24} {:6} ({:4.1}%) median: worth {:.1} without {:.1} gain {:.2} free gain {:.2} price {:.1} (wages {:.1} up front {:.1} margin {:.2}) fly {:.0} ticks {:.0} crew {:.0} purse {:.0}",
+                WHYS[w as usize], v.len(), 100.0 * v.len() as f64 / some.len().max(1) as f64, m(&|l| l.worth), m(&|l| l.base), m(&|l| l.gain), m(&|l| l.free), m(&|l| l.price), m(&|l| l.wages), m(&|l| l.hulls_cost), m(&|l| l.margin), m(&|l| l.fly), m(&|l| l.ticks), m(&|l| l.crew as f32), m(&|l| l.purse));
+        }
+        let r: Vec<_> = rows.iter().filter(|x| x.0.defend == defend).collect();
+        let n = r.len().max(1) as f64;
+        let mean = |h: &dyn Fn(&(super::merc::Look, f64, f64, f64, f64)) -> f64| {
+            let m = r.iter().map(|x| h(x)).sum::<f64>() / n;
+            let v = r.iter().map(|x| (h(x) - m).powi(2)).sum::<f64>() / (n - 1.0).max(1.0);
+            (m, (v / n).sqrt())
+        };
+        let p = |name: &str, h: &dyn Fn(&(super::merc::Look, f64, f64, f64, f64)) -> f64| { let (m, se) = mean(h); println!("  REPLAY {name}: {m:+.2} (se {se:.2})"); };
+        println!("  {} forced", r.len());
+        p("realm expected to gain, before paying", &|x| x.0.gain as f64);
+        p("realm gained, before paying", &|x| x.1 + x.2);
+        p("quoted price", &|x| x.0.price as f64);
+        p("charged", &|x| x.2);
+        p("realm's net", &|x| x.1);
+        p("company's profit", &|x| x.3);
+        p("company's real cost (charged - profit)", &|x| x.2 - x.3);
+        p("both together", &|x| x.1 + x.3);
+        p("sites of its world held at the end, hired less not", &|x| x.4);
+        for w in 1..7u8 { let v: Vec<_> = r.iter().filter(|x| x.0.why == w).collect(); if v.len() > 0 { let k = v.len() as f64; println!("   {}: {} expected {:.1} gained {:.1} charged {:.1} sites {:+.2}", WHYS[w as usize], v.len(), v.iter().map(|x| x.0.gain as f64).sum::<f64>() / k, v.iter().map(|x| x.1 + x.2).sum::<f64>() / k, v.iter().map(|x| x.2).sum::<f64>() / k, v.iter().map(|x| x.4).sum::<f64>() / k); } }
+    }
+}
+
+/// `realm_worth`, mines and hulls at set values.
+fn worth_at(g: &Galaxy, r: u32, hold: f64, pre: &Galaxy) -> f64 {
+    let mut x = g.realms[r as usize].crystals as f64;
+    x -= g.debts.iter().filter(|d| d.realm == r).map(|d| d.crystals as f64).sum::<f64>();
+    for (s, sys) in g.systems.iter().enumerate() {
+        for f in 0..super::PEOPLES {
+            if sys.realms[f] != r { continue; }
+            let own = sys.hulls[f].saturating_sub(g.crewed(s, f).0);
+            x += (own as f32 * pre.hull_worth[s]) as f64;
+            for site in &g.sites[sys.sites.0 as usize..sys.sites.1 as usize] {
+                if site.owner as usize == f && let super::SiteKind::Mine { crystals } = site.kind {
+                    x += crystals as f64 * hold;
+                }
+            }
+        }
+    }
+    x
+}

@@ -432,6 +432,31 @@ struct Offer {
     price: f32,
 }
 
+/// A hire a realm thought about, the best offer it had, and why not.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Look {
+    pub r: u32,
+    pub t: u32,
+    pub f: u8,
+    pub defend: bool,
+    pub company: usize,
+    pub size: u32,
+    pub train: u32,
+    pub worth: f32,
+    pub base: f32,
+    pub gain: f32,
+    pub price: f32,
+    pub wages: f32,
+    pub hulls_cost: f32,
+    pub margin: f32,
+    pub fly: f32,
+    pub ticks: f32,
+    pub crew: u32,
+    pub purse: f32,
+    pub free: f32,
+    pub why: u8,
+}
+
 /// A company's bid for a contract.
 #[derive(Clone, Copy)]
 struct Quote {
@@ -1576,6 +1601,55 @@ impl Galaxy {
         let mut best: Option<(Quote, f32, f32, f32, Vec<Offer>)> = None;
         let mut affordable = false;
         let scene = self.scene(t, f, r);
+        if let Some(k) = self.force
+            && (k.r, k.t, k.defend) == (r, t as u32, defend)
+        {
+            self.force = None;
+            let offers = self.offers(t, f, r, self.companies[k.company].at as usize);
+            let q = self.quote(k.company, k.size, &offers, (t, f), pay, k.train);
+            let co = &mut self.companies[k.company];
+            co.crystals = co.crystals.max(q.cost + q.wages * (k.ticks + q.fly as f32));
+            let terms = Terms { t, f, r, defend, worth, expected: 0.0, expected_ticks: k.ticks };
+            self.sign(q, &offers, &terms);
+            return true;
+        }
+        let mut look: Option<Look> = None;
+        let mut free = f32::MIN;
+        if self.probe.is_some() {
+            for &c in &near {
+                let offers = self.offers(t, f, r, self.companies[c].at as usize);
+                for (size, train) in [(300, 0), (1000, 0), (1000, u32::MAX), (3000, 0), (6000, 0)] {
+                    let q = self.quote(c, size, &offers, (t, f), pay, train);
+                    if q.hulls < MIN_SEND || q.crew == 0 {
+                        continue;
+                    }
+                    let with = Plan { mercs: q.hulls as f32, crew: q.crew as f32, merc_at: q.fly as f32, rank: self.crew_rank(c, &q), ..plan };
+                    let fc = self.forecast(&scene, &with);
+                    let ticks = fc.ticks * self.trust_ticks;
+                    let price = q.upfront + q.rate * ticks;
+                    let gain = fc.share * worth - fc.lost * realm.hull_worth - base;
+                    free = free.max(gain);
+                    let co = &self.companies[c];
+                    let net = gain * self.hire_trust[defend as usize] - price;
+                    let cash = co.crystals + self.down_payment(r, q.upfront);
+                    let purse = realm.crystals.max(0.0);
+                    let why = if gain <= 0.0 { 1 } else if net <= 0.0 { 2 }
+                        else if q.cost + q.wages * (ticks + q.fly as f32) > cash { 3 }
+                        else if owed + price > purse + income * super::smart::LENDS { 4 }
+                        else if net < super::smart::BARGAIN * price { 5 }
+                        else if owed + price > super::smart::AT_MOST * purse { 6 } else { 7 };
+                    if look.is_none_or(|l| (gain - price) > l.gain - l.price) {
+                        look = Some(Look { r, t: t as u32, f: f as u8, defend, company: c, size, train, worth, base, gain, price,
+                            wages: q.wages * (ticks + q.fly as f32), hulls_cost: q.cost, margin: co.margin, fly: q.fly as f32, ticks,
+                            crew: q.crew, purse, free: 0.0, why });
+                    }
+                }
+            }
+            if let (Some(p), Some(mut l)) = (&mut self.probe, look) {
+                l.free = free;
+                p.push(l);
+            }
+        }
         for c in near {
             let offers = self.offers(t, f, r, self.companies[c].at as usize);
             for (size, train) in [(300, 0), (1000, 0), (1000, u32::MAX), (3000, 0), (6000, 0)] {

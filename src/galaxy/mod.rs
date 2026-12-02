@@ -462,6 +462,9 @@ pub struct Fleet {
 pub struct Galaxy {
     /// A hire (realm, system) that isn't to happen (`judge`).
     pub(crate) ban: Option<(u32, u32)>,
+    /// `judge`'s pricing study.
+    pub(crate) probe: Option<Vec<merc::Look>>,
+    pub(crate) force: Option<merc::Look>,
     /// What it was generated from (the layout of systems and sites).
     pub seed: u64,
     pub systems: Vec<System>,
@@ -794,6 +797,8 @@ impl Galaxy {
             vault_at: Vec::new(),
             profit: 0.0,
             ban: None,
+            probe: None,
+            force: None,
             job_worth: 5.0,
             hire_trust: [1.0; 2],
             lessons: Vec::new(),
