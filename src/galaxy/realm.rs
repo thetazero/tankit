@@ -37,14 +37,14 @@ const FOLD_REACH: f32 = 0.8;
 /// fold together with their own kind. All play by the same rules.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Arm {
-    /// After what its people want (the Uthenn's only, so far:
-    /// tungsten cubes).
+    /// After what its people want: the Uthenn's tungsten cubes, the
+    /// Resonant's crystal (the others have none, so far).
     Wants,
     /// After ground, by better gear: what it saves goes on research, and it
     /// attacks whenever it can win.
     Shrewd,
     /// Shrewd, but keeps pilots by the seats it's lately had to fill, and bids
-    /// for other realms' (`Galaxy::poach`).
+    /// for other realms' (`Galaxy::poach`), as the Resonant's wants do.
     Keen,
 }
 
@@ -53,7 +53,7 @@ impl Arm {
 
     /// The arms of side `f`'s realms.
     pub fn of(f: usize) -> &'static [Arm] {
-        if f == Faction::Uthenn.index() {
+        if f == Faction::Uthenn.index() || f == Faction::Resonant.index() {
             &Arm::ALL
         } else {
             &[Arm::Shrewd, Arm::Keen]

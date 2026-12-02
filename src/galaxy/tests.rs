@@ -500,17 +500,20 @@ fn keen_realms_poach() {
     assert_eq!(all(&g), before);
 }
 
-/// Only the Uthenn have realms after what they want, and what those want of
-/// a world is the cubes there and the cubes it'd make; none of its own.
+/// What an Uthenn realm after what its people want wants of a world is the
+/// cubes there and the cubes it'd make; none of its own.
 #[test]
 fn uthenn_realms_want_cubes() {
     use realm::Arm;
     let mut g = small_war();
     let f = crate::faction::Faction::Uthenn.index();
-    assert!(g.living().any(|(_, r)| r.arm == Arm::Wants));
     assert!(
         g.living()
-            .all(|(_, r)| r.arm != Arm::Wants || r.faction as usize == f)
+            .any(|(_, r)| r.arm == Arm::Wants && r.faction as usize == f)
+    );
+    assert!(
+        g.living()
+            .all(|(_, r)| r.arm != Arm::Wants || Arm::of(r.faction as usize).contains(&r.arm))
     );
     let r = (0..g.realms.len())
         .find(|&r| g.realms[r].faction as usize == f && !g.territory(r).is_empty())
@@ -532,6 +535,51 @@ fn uthenn_realms_want_cubes() {
     let pays = g.prize(theirs, f, false);
     g.realms[r].arm = Arm::Shrewd;
     assert_eq!(pays, g.prize(theirs, f, false));
+}
+
+/// What a Resonant realm after what its people want wants of a world is the
+/// crystal in its vaults and mines, none of its own; and it hires by need, as
+/// a keen realm does, but puts none of its savings into research.
+#[test]
+fn resonant_realms_want_crystal() {
+    use realm::Arm;
+    let mut g = small_war();
+    let f = crate::faction::Faction::Resonant.index();
+    assert!(
+        g.living()
+            .any(|(_, r)| r.arm == Arm::Wants && r.faction as usize == f)
+    );
+    let r = (0..g.realms.len())
+        .find(|&r| g.realms[r].faction as usize == f && !g.territory(r).is_empty())
+        .unwrap();
+    let theirs = (0..g.systems.len())
+        .find(|&s| g.systems[s].owner() != f)
+        .unwrap();
+    g.realms[r].arm = Arm::Shrewd;
+    assert_eq!(g.wanted(r as u32, theirs), 0.0);
+    g.realms[r].arm = Arm::Wants;
+    let v = g.vault_at[theirs] as usize;
+    g.vaults[v].side = g.systems[theirs].owner() as u8;
+    let some = g.wanted(r as u32, theirs);
+    g.vaults[v].crystals += 1000.0;
+    assert!(g.wanted(r as u32, theirs) > some + 900.0);
+    // Its own crystal it has already.
+    let some = g.wanted(r as u32, theirs);
+    g.vaults[v].side = f as u8;
+    assert!(g.wanted(r as u32, theirs) < some);
+
+    let rules = Rules::default();
+    let mut realm = g.realms[r];
+    (realm.income, realm.crystals, realm.systems) = (100.0, 1e5, 20);
+    realm.crest = 0.0;
+    let quiet = realm.crew_budget(&rules);
+    realm.crest = 200.0;
+    assert!(0 < quiet && quiet < realm.crew_budget(&rules));
+    assert_eq!(realm.invest(&rules), 0.0);
+    realm.arm = Arm::Keen;
+    realm.crest = 0.0;
+    assert_eq!(realm.crew_budget(&rules), quiet);
+    assert!(realm.invest(&rules) > 0.0);
 }
 
 /// A realm in a fight goes for every site, shielded or not, when it has the

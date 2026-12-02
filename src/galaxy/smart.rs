@@ -12,9 +12,11 @@
 //! than it would to hold one, and sticking with the neighbor it's begun on.
 //!
 //! **Wants.** Some realms are after what their people want: the Uthenn, as
-//! many tungsten cubes as they can control. They pay for those in attacks,
-//! and are drawn to the ones that win most; and they keep fewer pilots and
-//! less crystal by, for more attacks.
+//! many tungsten cubes as they can control; the Resonant, crystal. They pay
+//! for those in attacks, and are drawn to the ones that win most; and they
+//! keep fewer pilots and less crystal by, for more attacks. One after crystal
+//! hires as a keen realm does (below), but keeps what it saves: none of it
+//! goes on research.
 //!
 //! **Shrewd.** With seats full on both sides the better gear wins, so a shrewd
 //! realm pays fewer pilots and puts the savings into research, past what its
@@ -41,6 +43,7 @@
 use super::merc::Plan;
 use super::realm::{Arm, NONE, Realm};
 use super::{FTL_RANGE, Fleet, Galaxy, MIN_SEND, Rules, SIDES, SiteKind};
+use crate::faction::Faction;
 
 /// Share of its income the payroll of a realm after what its people want may
 /// take for good (the rest goes on conquest)...
@@ -73,20 +76,30 @@ const PAYDAYS: f32 = 10.0;
 const WAR_CHEST: f32 = 50.0;
 
 impl Realm {
+    /// It's after crystal, as its people are.
+    fn hoards(&self) -> bool {
+        self.arm == Arm::Wants && self.faction as usize == Faction::Resonant.index()
+    }
+
     /// The pilots a realm can keep paying.
     pub(crate) fn crew_budget(&self, rules: &Rules) -> u32 {
         let net = self.income.max(0.0) * (1.0 - rules.research);
         let (payroll, runway) = match self.arm {
+            _ if self.hires_keenly() => (KEEN_PAYROLL, SHREWD_RUNWAY),
             Arm::Wants => (WANTS_PAYROLL, RUNWAY),
-            Arm::Shrewd => (SHREWD_PAYROLL, SHREWD_RUNWAY),
-            Arm::Keen => (KEEN_PAYROLL, SHREWD_RUNWAY),
+            Arm::Shrewd | Arm::Keen => (SHREWD_PAYROLL, SHREWD_RUNWAY),
         };
         let most = self.affords(payroll * net + self.crystals.max(0.0) / runway, rules);
-        if self.arm == Arm::Keen {
+        if self.hires_keenly() {
             most.min(self.need())
         } else {
             most
         }
+    }
+
+    /// Whether it hires by need, and poaches, as a keen realm does.
+    pub(crate) fn hires_keenly(&self) -> bool {
+        self.arm == Arm::Keen || self.hoards()
     }
 
     /// The pilots a keen realm wants: enough for the fights it's lately had,
@@ -150,9 +163,11 @@ const SHREWD_LAND: f32 = 300.0;
 /// Share of a world it must expect to take, to attack.
 const SURE: f32 = 0.5;
 /// What a tungsten cube's worth to a realm after them, in crystal (a planet's
-/// of ordinary tungsten make what its mines do); and how much it's drawn by
-/// what it wants.
+/// of ordinary tungsten make what its mines do).
 const CUBE: f32 = 0.025;
+/// What crystal's worth to a realm after it, over what it's worth to any.
+const SEAM: f32 = 1.0;
+/// How much a realm's drawn by what it wants.
 const WANT: f32 = 5.0;
 /// How much more it's after a world of the neighbor it's out to conquer.
 const GRUDGE: f32 = 1.5;
@@ -183,8 +198,31 @@ impl Galaxy {
         if self.realms[r as usize].arm != Arm::Wants {
             return 0.0;
         }
+        if self.realms[r as usize].hoards() {
+            return self.crystal_to_win(t, self.realms[r as usize].faction as usize) * SEAM;
+        }
         // Cubes: those there, and those it'd make.
         self.cubes_to_win(t, self.hold_for().max(HORIZON)) * CUBE
+    }
+
+    /// The crystal side `f` would have of system `t`, taken and held a while:
+    /// its vaults', and its mines'.
+    fn crystal_to_win(&self, t: usize, f: usize) -> f32 {
+        let ticks = self.hold_for().max(HORIZON);
+        let mines: f32 = self
+            .site_range(t)
+            .map(|i| match self.sites[i].kind {
+                SiteKind::Mine { crystals } if self.sites[i].owner as usize != f => crystals,
+                _ => 0.0,
+            })
+            .sum();
+        let vaults: f32 = self
+            .vaults_of(t)
+            .iter()
+            .filter(|v| v.side as usize != f)
+            .map(|v| v.crystals)
+            .sum();
+        mines * ticks + vaults
     }
 }
 
@@ -382,8 +420,8 @@ impl Galaxy {
 }
 
 impl Galaxy {
-    /// Keen realms short of pilots bid for other realms': a little over their
-    /// pay, which it then pays all its own, if that's cheaper than training.
+    /// Keen realms (and those after crystal) short of pilots bid for other
+    /// realms': a little over their pay, which it then pays all its own, if that's cheaper than training.
     /// A realm matches a bid as it would a ship's; else
     /// those who'd defect do, and go straight to the bidder. They
     /// count toward what it can take on in a tick.
@@ -395,7 +433,7 @@ impl Galaxy {
         let start = self.rng.index(self.realms.len().max(1));
         for i in 0..self.realms.len() {
             let r = (start + i) % self.realms.len();
-            if self.realms[r].systems == 0 || self.realms[r].arm != Arm::Keen {
+            if self.realms[r].systems == 0 || !self.realms[r].hires_keenly() {
                 continue;
             }
             for _ in 0..ASKS {
