@@ -85,6 +85,10 @@ struct Saved {
     fought_at: Vec<u64>,
     #[serde(default)]
     rates: Option<[f32; 4]>,
+    /// Each people's capital: its realm, coffers and dues (none in an older
+    /// save: they're seated anew).
+    #[serde(default)]
+    capitals: Vec<Option<(u32, f32, f32)>>,
     /// What a contract has lately made a company.
     #[serde(default)]
     job_worth: Option<f32>,
@@ -507,6 +511,11 @@ impl Galaxy {
                 .map(|v| (v.side, v.realm, v.crystals))
                 .collect(),
             rates: Some([self.lose_new, self.lose_old, self.hull_rate, self.savings]),
+            capitals: self
+                .capitals
+                .iter()
+                .map(|c| c.map(|c| (c.realm, c.coffers, c.rate)))
+                .collect(),
             employment: Some(self.employment),
             unmet: self
                 .unmet
@@ -690,6 +699,15 @@ impl Galaxy {
         }
         if let Some(x) = s.rates {
             [g.lose_new, g.lose_old, g.hull_rate, g.savings] = x;
+        }
+        for (c, x) in g.capitals.iter_mut().zip(s.capitals) {
+            *c = x
+                .filter(|x| x.0 == NONE || (x.0 as usize) < g.realms.len())
+                .map(|(realm, coffers, rate)| super::capital::Capital {
+                    realm,
+                    coffers,
+                    rate,
+                });
         }
         if let Some(companies) = s.companies {
             let (systems, realms) = (g.systems.len(), g.realms.len());

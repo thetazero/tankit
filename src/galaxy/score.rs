@@ -300,3 +300,69 @@ mod tests {
         assert_eq!(all as usize, g.systems.len());
     }
 }
+
+/// `--score <ticks> <seeds> capitals`: every two peoples with a capital, each
+/// galaxy the same but for that: what each people has of its want with one and
+/// without. (The Resonant's coffers are crystal they hold.)
+pub fn capitals(ticks: u64, seeds: &[u64]) {
+    let mut got: [[Vec<[f64; 4]>; 2]; PEOPLES] = Default::default();
+    let mut companies = Vec::new();
+    for &seed in seeds {
+        for a in 0..PEOPLES {
+            for b in a + 1..PEOPLES {
+                let mut g = Galaxy::with_size(seed, SYSTEMS, REGION, Rules::default());
+                g.has_capital = std::array::from_fn(|f| f == a || f == b);
+                while g.tick < ticks {
+                    g.tick_once();
+                }
+                let t = tally(&g);
+                for f in 0..PEOPLES {
+                    let x = sum(&t[f]);
+                    let coffers = g.capital(f).map_or(0.0, |c| c.coffers as f64);
+                    let goal = x.goal
+                        + if Faction::side(f) == Faction::Resonant {
+                            coffers
+                        } else {
+                            0.0
+                        };
+                    got[f][(f == a || f == b) as usize].push([goal, x.systems, x.crystal, coffers]);
+                }
+                companies.push(g.companies.len() as f64);
+            }
+        }
+    }
+    let mean =
+        |v: &[[f64; 4]], k: usize| v.iter().map(|x| x[k]).sum::<f64>() / v.len().max(1) as f64;
+    for f in 0..PEOPLES {
+        let [no, yes] = &got[f];
+        // (each galaxy against itself: three pairings with one, three without)
+        let pct: Vec<f64> = no
+            .chunks(3)
+            .zip(yes.chunks(3))
+            .map(|(a, b)| 100.0 * (mean(b, 0) / mean(a, 0) - 1.0))
+            .collect();
+        let n = pct.len().max(1);
+        let m = pct.iter().sum::<f64>() / n as f64;
+        let se = (pct.iter().map(|p| (p - m).powi(2)).sum::<f64>()
+            / (n as f64 - 1.0).max(1.0)
+            / n as f64)
+            .sqrt();
+        println!(
+            "{:9} {} without {:.0} with {:.0} ({m:+.1}% se {se:.1}); systems {:.0} -> {:.0} ({:+.1}%); crystal {:.0} -> {:.0}, coffers {:.0}",
+            Faction::side(f).name(),
+            want(f),
+            mean(no, 0),
+            mean(yes, 0),
+            mean(no, 1),
+            mean(yes, 1),
+            100.0 * (mean(yes, 1) / mean(no, 1) - 1.0),
+            mean(no, 2),
+            mean(yes, 2),
+            mean(yes, 3)
+        );
+    }
+    println!(
+        "companies {:.1}",
+        companies.iter().sum::<f64>() / companies.len().max(1) as f64
+    );
+}

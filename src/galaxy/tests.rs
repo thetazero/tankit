@@ -434,6 +434,56 @@ fn shrewd_realms_invest_their_savings() {
     assert_eq!(r.invest(&rules), 0.0);
 }
 
+/// Two peoples have capitals: one of their own realms, taking no more dues
+/// than a tenth. Its coffers outlast it, and a save.
+#[test]
+fn half_the_peoples_have_capitals() {
+    let mut g = Galaxy::new(4);
+    for _ in 0..10 {
+        g.step();
+    }
+    let seated: Vec<usize> = (0..super::PEOPLES)
+        .filter(|&f| g.capital(f).is_some())
+        .collect();
+    assert_eq!(seated.len(), 2);
+    for &f in &seated {
+        let c = g.capital(f).unwrap();
+        assert_eq!(g.realms[c.realm as usize].faction as usize, f);
+        assert!((0.0..=super::capital::DUES).contains(&c.rate));
+        assert!(c.coffers >= 0.0);
+    }
+    let f = seated[0];
+    g.capitals[f].as_mut().unwrap().coffers = 77.0;
+    let h = Galaxy::from_json(&g.to_json()).unwrap();
+    let (a, b) = (g.capital(f).unwrap(), h.capital(f).unwrap());
+    assert_eq!((a.realm, a.coffers, a.rate), (b.realm, b.coffers, b.rate));
+    // It falls: another of its people's takes over, coffers and all.
+    let old = a.realm;
+    g.realms[old as usize].systems = 0;
+    g.seat_capitals();
+    let c = g.capital(f).unwrap();
+    assert!(c.realm != old && c.coffers == 77.0);
+    assert_eq!(g.realms[c.realm as usize].faction as usize, f);
+}
+
+/// A capital's after what its people want: brighter stars, for the Ithessar.
+#[test]
+fn capitals_steer_by_their_want() {
+    let mut g = small_war();
+    let f = crate::faction::Faction::Ithessar.index();
+    g.has_capital = [false; super::PEOPLES];
+    assert_eq!(g.steer(f, 0), 1.0);
+    g.has_capital[f] = true;
+    g.seat_capitals();
+    let star = |a: &usize, b: &usize| {
+        let s = |t: &usize| g.systems[*t].starlight;
+        s(a).total_cmp(&s(b))
+    };
+    let bright = (0..g.systems.len()).max_by(star).unwrap();
+    let dim = (0..g.systems.len()).min_by(star).unwrap();
+    assert!(g.steer(f, dim) < g.steer(f, bright));
+}
+
 /// The more pilots a realm has, the more each costs it: more sites make for
 /// cheaper ones, though not in step; and it can keep no more than it can pay.
 #[test]
