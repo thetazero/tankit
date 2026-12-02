@@ -1143,6 +1143,7 @@ impl Galaxy {
                 moves[f].built += done as u32;
             }
         }
+        self.poach();
         for (r, c) in crystals.into_iter().enumerate() {
             let retired = self.rng.binomial(self.realms[r].pilots, self.rules.career);
             // What they saved, as a merc's: their pay over a career.

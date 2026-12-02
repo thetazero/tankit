@@ -441,7 +441,7 @@ pub fn run(ticks: u64, seeds: &[u64], arms: bool) {
     let mut theirs: Vec<[[f64; ARMS]; 4]> = Vec::new();
     for &seed in seeds {
         // (as often each, of two arms or three)
-        let turns = if arms { 6 } else { 1 };
+        let turns = if arms { 12 } else { 1 };
         let mut sum = [0.0; ARMS];
         let mut cubes = [[0.0; ARMS]; 4];
         for turn in 0..turns {
