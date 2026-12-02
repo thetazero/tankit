@@ -273,7 +273,7 @@ impl Default for Rules {
             research_price: 1.2,
             pilot_upkeep: 0.02,
             ship_upkeep: 0.2,
-            train_cost: 3.0,
+            train_cost: 9.0,
             career: 0.002,
             patience: 60,
             pay_step: 0.005,
@@ -1143,6 +1143,7 @@ impl Galaxy {
                 moves[f].built += done as u32;
             }
         }
+        self.poach();
         for (r, c) in crystals.into_iter().enumerate() {
             let retired = self.rng.binomial(self.realms[r].pilots, self.rules.career);
             // What they saved, as a merc's: their pay over a career.

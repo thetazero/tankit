@@ -45,17 +45,20 @@ pub enum Arm {
     /// After ground, by better gear: what it saves goes on research, and it
     /// attacks whenever it can win.
     Shrewd,
+    /// Shrewd, but keeps pilots by the seats it's lately had to fill, and bids
+    /// for other realms' (`Galaxy::poach`).
+    Keen,
 }
 
 impl Arm {
-    pub const ALL: [Arm; 3] = [Arm::Smart, Arm::Wants, Arm::Shrewd];
+    pub const ALL: [Arm; 4] = [Arm::Smart, Arm::Wants, Arm::Shrewd, Arm::Keen];
 
     /// The arms of side `f`'s realms.
     pub fn of(f: usize) -> &'static [Arm] {
         if f == Faction::Uthenn.index() || f == Faction::Resonant.index() {
             &Arm::ALL
         } else {
-            &[Arm::Smart, Arm::Shrewd]
+            &[Arm::Smart, Arm::Shrewd, Arm::Keen]
         }
     }
 
@@ -64,6 +67,7 @@ impl Arm {
             Arm::Smart => "smart",
             Arm::Wants => "wants",
             Arm::Shrewd => "shrewd",
+            Arm::Keen => "keen",
         }
     }
 
@@ -106,6 +110,10 @@ pub struct Realm {
     pub hull_use: f32,
     /// The seats in its fights now (scratch).
     pub seats_now: f32,
+    /// The most seats it's had lately (fading).
+    pub crest: f32,
+    /// Pilots it poached this tick (scratch).
+    pub poached: u32,
     /// Free pilots it took on this tick (scratch).
     pub hired: u32,
     pub arm: Arm,
@@ -135,6 +143,8 @@ impl Realm {
             pilot_use: 0.0,
             hull_use: 0.0,
             seats_now: 0.0,
+            crest: 0.0,
+            poached: 0,
             hired: 0,
             arm: Arm::Smart,
             rival: NONE,
