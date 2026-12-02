@@ -37,8 +37,6 @@ const FOLD_REACH: f32 = 0.8;
 /// fold together with their own kind. All play by the same rules.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Arm {
-    /// After crystal and ground.
-    Smart,
     /// After what its people want: the Uthenn's tungsten cubes, the
     /// Resonant's crystal (the others have none, so far).
     Wants,
@@ -51,20 +49,19 @@ pub enum Arm {
 }
 
 impl Arm {
-    pub const ALL: [Arm; 4] = [Arm::Smart, Arm::Wants, Arm::Shrewd, Arm::Keen];
+    pub const ALL: [Arm; 3] = [Arm::Wants, Arm::Shrewd, Arm::Keen];
 
     /// The arms of side `f`'s realms.
     pub fn of(f: usize) -> &'static [Arm] {
         if f == Faction::Uthenn.index() || f == Faction::Resonant.index() {
             &Arm::ALL
         } else {
-            &[Arm::Smart, Arm::Shrewd, Arm::Keen]
+            &[Arm::Shrewd, Arm::Keen]
         }
     }
 
     pub fn name(self) -> &'static str {
         match self {
-            Arm::Smart => "smart",
             Arm::Wants => "wants",
             Arm::Shrewd => "shrewd",
             Arm::Keen => "keen",
@@ -92,6 +89,8 @@ pub struct Realm {
     pub founded: u64,
     /// Systems it holds (updated each tick); 0 for a realm that's gone.
     pub systems: u32,
+    /// Sites it holds, as of the last books.
+    pub sites: u32,
     /// Its gear tier (#438), in upgrade steps (`economy::STEPS_PER_MARK` to
     /// a mark): every pilot of the realm flies gear built to it.
     pub tier: u8,
@@ -134,6 +133,7 @@ impl Realm {
             income: 0.0,
             founded: tick,
             systems: 0,
+            sites: 0,
             tier: 0,
             research: 0.0,
             pilots: 0,
@@ -146,7 +146,7 @@ impl Realm {
             crest: 0.0,
             poached: 0,
             hired: 0,
-            arm: Arm::Smart,
+            arm: Arm::Shrewd,
             rival: NONE,
             fronts: 0,
             fell: 0,
@@ -158,10 +158,38 @@ impl Realm {
         self.wage.max(rules.pilot_upkeep)
     }
 
+    /// What keeping `n` pilots costs it a tick: their pay, and what managing
+    /// so many does.
+    pub fn bill_for(&self, n: f32, rules: &super::Rules) -> f32 {
+        let easy = rules.crowd * (self.sites.max(1) as f32).sqrt();
+        let crowd = if easy > 0.0 { n / easy } else { 0.0 };
+        n * self.pay(rules) * (1.0 + crowd * crowd)
+    }
+
+    /// What its pilots cost it a tick.
+    pub fn bill(&self, rules: &super::Rules) -> f32 {
+        self.bill_for(self.pilots as f32, rules)
+    }
+
+    /// The most pilots it can keep for `crystals` a tick.
+    pub fn affords(&self, crystals: f32, rules: &super::Rules) -> u32 {
+        let (mut lo, mut hi) = (0, (crystals.max(0.0) / self.pay(rules)) as u32);
+        while lo < hi {
+            let mid = lo + (hi - lo).div_ceil(2);
+            if self.bill_for(mid as f32, rules) <= crystals {
+                lo = mid;
+            } else {
+                hi = mid - 1;
+            }
+        }
+        lo
+    }
+
     /// The pilots a realm starts with: a quarter of its income's worth, or a
     /// front's if that's fewer.
     pub fn pilots_wanted(&self, rules: &super::Rules) -> u32 {
-        (0.25 * self.income.max(0.0) / self.pay(rules)).min(rules.seats * 6.0) as u32
+        self.affords(0.25 * self.income.max(0.0), rules)
+            .min((rules.seats * 6.0) as u32)
     }
 
     /// Pay its pilots (those it can't pay leave), then take some on or
@@ -178,10 +206,9 @@ impl Realm {
         self.hull_worth += sense * (self.hull_use - self.hull_worth);
         (self.pilot_use, self.hull_use) = (0.0, 0.0);
         self.pilots -= retired.min(self.pilots);
-        let upkeep = self.pay(rules);
         let before = self.pilots;
-        self.pilots = self.pilots.min((self.crystals / upkeep) as u32);
-        self.crystals = (self.crystals - self.pilots as f32 * upkeep).max(0.0);
+        self.pilots = self.pilots.min(self.affords(self.crystals, rules));
+        self.crystals = (self.crystals - self.bill(rules)).max(0.0);
         let left = before - self.pilots;
         left + self.crew_up(rules, free)
     }
@@ -335,6 +362,7 @@ impl Galaxy {
     pub(crate) fn keep_books(&mut self) {
         let n = self.systems.len();
         let mut tagged = vec![false; self.realms.len()];
+        let mut sites = vec![0u32; self.realms.len()];
         for sys in &mut self.systems {
             for f in 0..SIDES {
                 // Nothing held and no hull left: the realm's gone from here.
@@ -343,6 +371,7 @@ impl Galaxy {
                 }
                 if sys.realms[f] != NONE {
                     tagged[sys.realms[f] as usize] = true;
+                    sites[sys.realms[f] as usize] += sys.held[f] as u32;
                 }
             }
         }
@@ -373,6 +402,7 @@ impl Galaxy {
             // A realm with hulls out but no system left still counts as one
             // until they're gone (it might take something yet).
             self.realms[r].systems = count[r].max(tagged[r] as u32);
+            self.realms[r].sites = sites[r];
             self.realms[r].fell = 0;
             if !tagged[r] {
                 // (its fleets have nobody to fly for)
