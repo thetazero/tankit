@@ -14,7 +14,8 @@
 //! many tungsten cubes as they can control; the Resonant, crystal. They pay
 //! for those in attacks, and are drawn to the ones that win most; and they
 //! keep fewer pilots and less crystal by, for more attacks. One after crystal
-//! keeps what it saves: it pays its pilots out of its income alone.
+//! hires as a keen realm does (below), but keeps what it saves: none of it
+//! goes on research.
 //!
 //! **Shrewd.** With seats full on both sides the better gear wins, so a shrewd
 //! realm pays fewer pilots and puts the savings into research, past what its
@@ -84,19 +85,22 @@ impl Realm {
     pub(crate) fn crew_budget(&self, rules: &Rules) -> u32 {
         let net = self.income.max(0.0) * (1.0 - rules.research);
         let (payroll, runway) = match self.arm {
-            // (what one after crystal has saved is what it's after)
-            Arm::Wants if self.hoards() => (WANTS_PAYROLL, f32::INFINITY),
+            _ if self.hires_keenly() => (KEEN_PAYROLL, SHREWD_RUNWAY),
             Arm::Wants => (WANTS_PAYROLL, RUNWAY),
-            Arm::Shrewd => (SHREWD_PAYROLL, SHREWD_RUNWAY),
-            Arm::Keen => (KEEN_PAYROLL, SHREWD_RUNWAY),
+            Arm::Shrewd | Arm::Keen => (SHREWD_PAYROLL, SHREWD_RUNWAY),
             Arm::Smart => (PAYROLL, RUNWAY),
         };
         let most = ((payroll * net + self.crystals.max(0.0) / runway) / self.pay(rules)) as u32;
-        if self.arm == Arm::Keen {
+        if self.hires_keenly() {
             most.min(self.need())
         } else {
             most
         }
+    }
+
+    /// Whether it hires by need, and poaches, as a keen realm does.
+    pub(crate) fn hires_keenly(&self) -> bool {
+        self.arm == Arm::Keen || self.hoards()
     }
 
     /// The pilots a keen realm wants: enough for the fights it's lately had,
@@ -419,7 +423,7 @@ impl Galaxy {
 }
 
 impl Galaxy {
-    /// Keen realms short of pilots bid for other realms': a little over their
+    /// Keen realms (and those after crystal) short of pilots bid for other realms': a little over their
     /// pay, which it then pays all its own, if that's cheaper than training.
     /// A realm matches a bid as it would a ship's; else
     /// those who'd defect do, and go straight to the bidder. They
@@ -432,7 +436,7 @@ impl Galaxy {
         let start = self.rng.index(self.realms.len().max(1));
         for i in 0..self.realms.len() {
             let r = (start + i) % self.realms.len();
-            if self.realms[r].systems == 0 || self.realms[r].arm != Arm::Keen {
+            if self.realms[r].systems == 0 || !self.realms[r].hires_keenly() {
                 continue;
             }
             for _ in 0..ASKS {

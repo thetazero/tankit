@@ -46,7 +46,7 @@ pub enum Arm {
     /// attacks whenever it can win.
     Shrewd,
     /// Shrewd, but keeps pilots by the seats it's lately had to fill, and bids
-    /// for other realms' (`Galaxy::poach`).
+    /// for other realms' (`Galaxy::poach`), as the Resonant's wants do.
     Keen,
 }
 

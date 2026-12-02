@@ -515,8 +515,8 @@ fn uthenn_realms_want_cubes() {
 }
 
 /// What a Resonant realm after what its people want wants of a world is the
-/// crystal in its vaults and mines, none of its own; and it keeps what it
-/// saves, its pilots paid out of its income.
+/// crystal in its vaults and mines, none of its own; and it hires by need, as
+/// a keen realm does, but puts none of its savings into research.
 #[test]
 fn resonant_realms_want_crystal() {
     use realm::Arm;
@@ -547,13 +547,16 @@ fn resonant_realms_want_crystal() {
 
     let rules = Rules::default();
     let mut realm = g.realms[r];
-    realm.income = 4.0;
-    realm.crystals = 0.0;
-    let poor = realm.crew_budget(&rules);
-    realm.crystals = 1e5;
-    assert!(poor > 0);
-    assert_eq!(realm.crew_budget(&rules), poor);
+    (realm.income, realm.crystals, realm.systems) = (100.0, 1e5, 20);
+    realm.crest = 0.0;
+    let quiet = realm.crew_budget(&rules);
+    realm.crest = 200.0;
+    assert!(0 < quiet && quiet < realm.crew_budget(&rules));
     assert_eq!(realm.invest(&rules), 0.0);
+    realm.arm = Arm::Keen;
+    realm.crest = 0.0;
+    assert_eq!(realm.crew_budget(&rules), quiet);
+    assert!(realm.invest(&rules) > 0.0);
 }
 
 /// A realm in a fight goes for every site, shielded or not, when it has the
